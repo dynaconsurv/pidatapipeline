@@ -731,7 +731,9 @@ function getDeliveryEndpoints(deliv) {
   if (deliv.oracle_dispatch?.target_types && Array.isArray(deliv.oracle_dispatch.target_types) && deliv.oracle_dispatch.target_types.length > 0) {
     for (const t of deliv.oracle_dispatch.target_types) {
       const u = String(t).toUpperCase();
-      if (u === "J5DEV" || u.includes("J5_DEV") || u.includes("OCTAVEDEV") || u.includes("OCTAVE DEV")) eps.add("J5DEV");
+      if (u === "J5DEV_TAGLIST" || (u.includes("DEV") && (u.includes("TAGLIST") || u.includes("PITAGLIST")))) eps.add("J5DEV_TAGLIST");
+      else if (u === "J5_TAGLIST" || u.includes("TAGLIST") || u.includes("PITAGLIST")) eps.add("J5_TAGLIST");
+      else if (u === "J5DEV" || u.includes("J5_DEV") || u.includes("OCTAVEDEV") || u.includes("OCTAVE DEV")) eps.add("J5DEV");
       else if (u === "J5" || u.includes("OCTAVE")) eps.add("J5");
       else if (u === "ORACLEDEV_PRODUCTION" || (u.includes("DEV") && (u.includes("PRODUCTION") || u.includes("DAILY")))) eps.add("ORACLEDEV_PRODUCTION");
       else if (u === "ORACLE_PRODUCTION" || u.includes("PRODUCTION") || u.includes("DAILY_OUTPUT")) eps.add("ORACLE_PRODUCTION");
@@ -750,7 +752,9 @@ function getDeliveryEndpoints(deliv) {
     for (const d of deliv.oracle_dispatch.dispatches) {
       const tt = String(d.target_type || "").toUpperCase();
       const ep = String(d.target_endpoint || "").toLowerCase();
-      if (tt === "J5DEV" || tt.includes("OCTAVEDEV")) eps.add("J5DEV");
+      if (tt === "J5DEV_TAGLIST" || (tt.includes("DEV") && (tt.includes("TAGLIST") || tt.includes("PITAGLIST")))) eps.add("J5DEV_TAGLIST");
+      else if (tt === "J5_TAGLIST" || tt.includes("TAGLIST") || tt.includes("PITAGLIST")) eps.add("J5_TAGLIST");
+      else if (tt === "J5DEV" || tt.includes("OCTAVEDEV")) eps.add("J5DEV");
       else if (tt === "J5" || tt.includes("OCTAVE") || ep.includes("hxgnsmartcloud") || ep.includes("purchaseorder") || ep.includes("j5_pi_opslogbook")) eps.add("J5");
       else if (tt === "ORACLEDEV_PRODUCTION" || (ep.includes("dev") && ep.includes("production_daily_output"))) eps.add("ORACLEDEV_PRODUCTION");
       else if (tt === "ORACLE_PRODUCTION" || ep.includes("production_daily_output")) eps.add("ORACLE_PRODUCTION");
@@ -794,6 +798,8 @@ function getDeliveryEndpoints(deliv) {
   if (Array.isArray(deliv.attributes_summary)) {
     for (const a of deliv.attributes_summary) {
       const disFlags = (a.disabled_target_flags || []).map(f => String(f).toLowerCase());
+      if (a.j5dev_taglist && !disFlags.includes("j5dev_taglist") && a.j5dev_taglist !== false) eps.add("J5DEV_TAGLIST");
+      if (a.j5_taglist && !disFlags.includes("j5_taglist") && a.j5_taglist !== false) eps.add("J5_TAGLIST");
       if (a.j5dev && !disFlags.includes("j5dev") && a.j5dev !== false) eps.add("J5DEV");
       if (a.j5 && !disFlags.includes("j5") && a.j5 !== false) eps.add("J5");
       if ((a.oracledev_production || (a.oracledev && a.production)) && !disFlags.includes("oracledev_production") && a.oracledev_production !== false) eps.add("ORACLEDEV_PRODUCTION");
@@ -824,7 +830,9 @@ function getDeliveryEndpoints(deliv) {
             const mtLower = String(mt).toLowerCase();
             if (disFlags.includes(mtLower) || a[mtLower] === false) continue;
             const mtU = String(mt).toUpperCase();
-            if (mtU === "J5DEV" || mtU.includes("OCTAVEDEV")) eps.add("J5DEV");
+            if (mtU === "J5DEV_TAGLIST" || (mtU.includes("DEV") && (mtU.includes("TAGLIST") || mtU.includes("PITAGLIST")))) eps.add("J5DEV_TAGLIST");
+            else if (mtU === "J5_TAGLIST" || mtU.includes("TAGLIST") || mtU.includes("PITAGLIST")) eps.add("J5_TAGLIST");
+            else if (mtU === "J5DEV" || mtU.includes("OCTAVEDEV")) eps.add("J5DEV");
             else if (mtU === "J5" || mtU.includes("OCTAVE")) eps.add("J5");
             else if (mtU === "ORACLEDEV_PRODUCTION" || (mtU.includes("DEV") && (mtU.includes("PRODUCTION") || mtU.includes("DAILY")))) eps.add("ORACLEDEV_PRODUCTION");
             else if (mtU === "ORACLE_PRODUCTION" || mtU.includes("PRODUCTION") || mtU.includes("DAILY_OUTPUT")) eps.add("ORACLE_PRODUCTION");
@@ -869,8 +877,12 @@ function getDeliveryEndpoints(deliv) {
         eps.add(isTest ? "ORACLEDEV" : "ORACLE");
       }
     }
-    if (rawEp.includes("octave") || rawEp.includes("j5") || rawEp.includes("jf")) {
-      eps.add(isTest ? "J5DEV" : "J5");
+    if (rawEp.includes("taglist") || rawEp.includes("pitaglist")) {
+      eps.add(isTest ? "J5DEV_TAGLIST" : "J5_TAGLIST");
+    } else if (rawEp.includes("octave") || rawEp.includes("j5") || rawEp.includes("jf")) {
+      const hasTagDict = !!(deliv.raw_payload.Tag && typeof deliv.raw_payload.Tag === 'object') || !!deliv.octave_headers;
+      if (hasTagDict) eps.add(isTest ? "J5DEV_TAGLIST" : "J5_TAGLIST");
+      else eps.add(isTest ? "J5DEV" : "J5");
     }
   }
 
@@ -1054,7 +1066,11 @@ function renderDeliveryRowHtml(deliv) {
   const eps = getDeliveryEndpoints(deliv);
   const customEps = getUnifiedCustomOracleEndpoints();
   const endpointBadges = eps.map(ep => {
-    if (ep === "J5") {
+    if (ep === "J5_TAGLIST") {
+      return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(79, 70, 229, 0.14); color: #3730a3; border: 1px solid rgba(79, 70, 229, 0.35);"><span class="badge-dot" style="background:#4f46e5;"></span> Octave (APTL)</span>`;
+    } else if (ep === "J5DEV_TAGLIST") {
+      return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(126, 34, 206, 0.14); color: #6b21a8; border: 1px solid rgba(126, 34, 206, 0.35);"><span class="badge-dot" style="background:#7e22ce;"></span> Octave Dev (APTL)</span>`;
+    } else if (ep === "J5") {
       return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(99, 102, 241, 0.12); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.3);"><span class="badge-dot" style="background:#6366f1;"></span> Octave</span>`;
     } else if (ep === "J5DEV") {
       return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(147, 51, 234, 0.12); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.3);"><span class="badge-dot" style="background:#9333ea;"></span> Octave Dev</span>`;
@@ -1411,7 +1427,9 @@ function getDeliverySearchText(deliv) {
   if (eps.includes("ORACLEDEV_UTILITY")) parts.push("oracle dev (utility) utilities consumption");
   if (eps.includes("ORACLEDEV_PRODUCTION")) parts.push("oracle dev (daily prod) daily production output");
   if (eps.includes("J5")) parts.push("j5 octave hexagon smart cloud purchaseorder");
+  if (eps.includes("J5_TAGLIST")) parts.push("j5_taglist octave prod aptl pi tag list pitaglist taglist");
   if (eps.includes("J5DEV")) parts.push("j5dev octave dev hexagon smart cloud");
+  if (eps.includes("J5DEV_TAGLIST")) parts.push("j5dev_taglist octave dev aptl pi tag list pitaglist taglist");
   for (const epCode of eps) {
     if (epCode.startsWith("ORACLE_") || epCode.startsWith("ORACLEDEV_")) {
       const isDev = epCode.startsWith("ORACLEDEV_");
@@ -1972,7 +1990,8 @@ async function showOracleResponseModal(deliveryId) {
         `;
       } else {
         containerEl.innerHTML = itemsToRender.map((it, idx) => {
-          const isJ5 = (it.target_type === 'j5' || it.target_type === 'j5dev' || (it.target_endpoint && (it.target_endpoint.toLowerCase().includes('hxgnsmartcloud') || it.target_endpoint.toLowerCase().includes('message?tag='))));
+          const ttItemLow = String(it.target_type || '').toLowerCase();
+          const isJ5 = (ttItemLow === 'j5' || ttItemLow === 'j5dev' || ttItemLow === 'j5_taglist' || ttItemLow === 'j5dev_taglist' || (it.target_endpoint && (it.target_endpoint.toLowerCase().includes('hxgnsmartcloud') || it.target_endpoint.toLowerCase().includes('message?tag='))));
           const payload = it.payload || {};
           const response = it.response || {};
 
@@ -1981,27 +2000,43 @@ async function showOracleResponseModal(deliveryId) {
             const isItemSuccess = it.status === "SUCCESS";
             const itemBadgeClass = isItemSuccess ? "badge-success" : "badge-danger";
             const statusText = isItemSuccess ? `HTTP ${it.http_code || 200} Accepted` : `HTTP ${it.http_code || 500} Failed`;
-            const isJ5Dev = it.target_type === 'j5dev';
-            const targetBadgeName = isJ5Dev ? "Octave Dev" : "Octave";
+            const isJ5TagList = (ttItemLow === 'j5_taglist' || ttItemLow === 'j5dev_taglist' || Array.isArray(payload.TagList));
+            const isJ5Dev = (ttItemLow === 'j5dev' || ttItemLow === 'j5dev_taglist');
+            const targetBadgeName = isJ5TagList ? (isJ5Dev ? "Octave Dev (APTL)" : "Octave (APTL)") : (isJ5Dev ? "Octave Dev" : "Octave");
             const targetBadgeBg = isJ5Dev ? "rgba(8, 145, 178, 0.12)" : "rgba(99, 102, 241, 0.12)";
             const targetBadgeColor = isJ5Dev ? "#0891b2" : "#4f46e5";
             const targetBadgeDot = isJ5Dev ? "#0891b2" : "#6366f1";
 
-            const payloadEntries = [
-              { label: "Tag / Key", val: payload.tag || payload.Tagname || payload.TAG || payload.messageTag || "--" },
-              { label: "Reading Value", val: payload.value ?? payload.Value ?? payload.readingValue ?? "--" },
-              { label: "Description", val: payload.description || payload.Description || "--" },
-              { label: "UOM", val: payload.uom || payload.UOM || "--" },
-              { label: "Limit", val: (payload.limit !== undefined && payload.limit !== null && payload.limit !== "") ? payload.limit : "--" },
-              { label: "Results", val: payload.results || "--" }
-            ];
+            let payloadEntries = [];
+            if (isJ5TagList && Array.isArray(payload.TagList)) {
+              payloadEntries = [
+                { label: "EventTime", val: payload.EventTime || "--" },
+                { label: "Category", val: payload.Category || "PITagList" },
+                { label: "Area", val: payload.Area || "--" },
+                { label: "Role", val: payload.Role || "--" },
+                { label: "TagList Count", val: `${payload.TagList.length} tag(s)` }
+              ];
+              payload.TagList.forEach(t => {
+                const uStr = t.UOM ? ` ${t.UOM}` : "";
+                payloadEntries.push({ label: t.TagName || "Tag", val: `${t.Value ?? "--"}${uStr}` });
+              });
+            } else {
+              payloadEntries = [
+                { label: "Tag / Key", val: payload.tag || payload.Tagname || payload.TAG || payload.messageTag || "--" },
+                { label: "Reading Value", val: payload.value ?? payload.Value ?? payload.readingValue ?? "--" },
+                { label: "Description", val: payload.description || payload.Description || "--" },
+                { label: "UOM", val: payload.uom || payload.UOM || "--" },
+                { label: "Limit", val: (payload.limit !== undefined && payload.limit !== null && payload.limit !== "") ? payload.limit : "--" },
+                { label: "Results", val: payload.results || "--" }
+              ];
 
-            const standardJ5Keys = new Set(['tag', 'messageTag', 'value', 'readingValue', 'timestamp', 'readingTimestamp', 'description', 'uom', 'limit', 'results']);
-            Object.keys(payload).forEach(k => {
-              if (!standardJ5Keys.has(k) && k.toLowerCase() !== 'timestamp' && k.toLowerCase() !== 'readingtimestamp' && payload[k] !== undefined && payload[k] !== null && payload[k] !== "") {
-                payloadEntries.push({ label: k, val: payload[k] });
-              }
-            });
+              const standardJ5Keys = new Set(['tag', 'messageTag', 'value', 'readingValue', 'timestamp', 'readingTimestamp', 'description', 'uom', 'limit', 'results']);
+              Object.keys(payload).forEach(k => {
+                if (!standardJ5Keys.has(k) && k.toLowerCase() !== 'timestamp' && k.toLowerCase() !== 'readingtimestamp' && payload[k] !== undefined && payload[k] !== null && payload[k] !== "") {
+                  payloadEntries.push({ label: k, val: payload[k] });
+                }
+              });
+            }
 
             const payloadRowsHtml = payloadEntries.map(e => `
               <tr>
@@ -2287,11 +2322,11 @@ async function showOracleResponseModal(deliveryId) {
     if (metaEl) {
       const hasJ5 = itemsToRender.some(it => {
         const t = String(it.target_type || '').toLowerCase();
-        return t === 'j5' || t === 'j5dev' || (it.target_endpoint && it.target_endpoint.toLowerCase().includes('hxgnsmartcloud'));
+        return t === 'j5' || t === 'j5dev' || t === 'j5_taglist' || t === 'j5dev_taglist' || (it.target_endpoint && it.target_endpoint.toLowerCase().includes('hxgnsmartcloud'));
       });
       const hasOracle = itemsToRender.some(it => {
         const t = String(it.target_type || '').toLowerCase();
-        return t !== 'j5' && t !== 'j5dev' && (!it.target_endpoint || !it.target_endpoint.toLowerCase().includes('hxgnsmartcloud'));
+        return t !== 'j5' && t !== 'j5dev' && t !== 'j5_taglist' && t !== 'j5dev_taglist' && (!it.target_endpoint || !it.target_endpoint.toLowerCase().includes('hxgnsmartcloud'));
       });
       const hasDevOracle = itemsToRender.some(it => String(it.target_type || '').toLowerCase().includes('oracledev'));
       let sysLabel = hasDevOracle ? "Oracle Dev REST API" : "Oracle Prod REST API";
@@ -2544,7 +2579,9 @@ function initMappings() {
   document.getElementById("btn-modal-test-endpoint")?.addEventListener("click", () => handleModalTestEndpoint('oracle'));
   document.getElementById("btn-modal-test-endpoint-dev")?.addEventListener("click", () => handleModalTestEndpoint('oracledev'));
   document.getElementById("btn-modal-test-endpoint-j5")?.addEventListener("click", () => handleModalTestEndpoint('j5'));
+  document.getElementById("btn-modal-test-endpoint-j5-taglist")?.addEventListener("click", () => handleModalTestEndpoint('j5_taglist'));
   document.getElementById("btn-modal-test-endpoint-j5dev")?.addEventListener("click", () => handleModalTestEndpoint('j5dev'));
+  document.getElementById("btn-modal-test-endpoint-j5dev-taglist")?.addEventListener("click", () => handleModalTestEndpoint('j5dev_taglist'));
 
   // Auto-compose full path when AF Server, Database, Element, or Attribute change in modal
   ["modal-af-server", "modal-af-database", "modal-element-path", "modal-attr-name"].forEach(id => {
@@ -2675,8 +2712,8 @@ function renderMappingsTable() {
     const ttLower = tt.map(t => String(t).toLowerCase());
     if (ttLower.some(isOracleProdType)) cntOracle++;
     if (ttLower.some(isOracleDevType)) cntOracleDev++;
-    if (ttLower.includes('j5') || ttLower.includes('octave')) cntOctave++;
-    if (ttLower.includes('j5dev') || ttLower.includes('octavedev') || ttLower.includes('j5_dev')) cntOctaveDev++;
+    if (ttLower.includes('j5') || ttLower.includes('octave') || ttLower.includes('j5_taglist')) cntOctave++;
+    if (ttLower.includes('j5dev') || ttLower.includes('octavedev') || ttLower.includes('j5_dev') || ttLower.includes('j5dev_taglist')) cntOctaveDev++;
   });
 
   const elAll = document.getElementById("filter-count-all");
@@ -2705,13 +2742,13 @@ function renderMappingsTable() {
     filtered = currentMappings.filter(m => {
       const tt = (m.target_types && m.target_types.length > 0) ? m.target_types : [m.target_type || 'oracle'];
       const ttLower = tt.map(t => String(t).toLowerCase());
-      return ttLower.includes('j5') || ttLower.includes('octave');
+      return ttLower.includes('j5') || ttLower.includes('octave') || ttLower.includes('j5_taglist');
     });
   } else if (activeMappingsFilter === 'octavedev') {
     filtered = currentMappings.filter(m => {
       const tt = (m.target_types && m.target_types.length > 0) ? m.target_types : [m.target_type || 'oracle'];
       const ttLower = tt.map(t => String(t).toLowerCase());
-      return ttLower.includes('j5dev') || ttLower.includes('octavedev') || ttLower.includes('j5_dev');
+      return ttLower.includes('j5dev') || ttLower.includes('octavedev') || ttLower.includes('j5_dev') || ttLower.includes('j5dev_taglist');
     });
   }
 
@@ -2746,7 +2783,9 @@ function renderMappingsTable() {
     return built || (isDev ? m.target_endpoint_url_dev : (m.target_endpoint_url_oracle || m.target_endpoint_url)) || '--';
   };
   const defaultJ5Url = currentSettings?.j5_endpoint?.url || '--';
+  const defaultJ5TagListUrl = currentSettings?.j5_endpoint?.taglist_url || defaultJ5Url;
   const defaultJ5DevUrl = currentSettings?.j5dev_endpoint?.url || '--';
+  const defaultJ5DevTagListUrl = currentSettings?.j5dev_endpoint?.taglist_url || defaultJ5DevUrl;
 
   tbody.innerHTML = filtered.map((m, fIdx) => {
     const realIdx = currentMappings.findIndex(item => item && item.id === m.id);
@@ -2767,7 +2806,11 @@ function renderMappingsTable() {
     // Render target badges
     const targetBadges = targetTypes.map(tt => {
       const ttLower = String(tt).toLowerCase();
-      if (ttLower === 'j5' || ttLower === 'octave') {
+      if (ttLower === 'j5_taglist' || ttLower === 'octave_taglist' || ttLower === 'pitaglist') {
+        return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(79, 70, 229, 0.14); color: #3730a3; border: 1px solid rgba(79, 70, 229, 0.35);"><span class="badge-dot" style="background:#4f46e5;"></span> Octave (APTL)</span>`;
+      } else if (ttLower === 'j5dev_taglist' || ttLower === 'octavedev_taglist') {
+        return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(126, 34, 206, 0.14); color: #6b21a8; border: 1px solid rgba(126, 34, 206, 0.35);"><span class="badge-dot" style="background:#7e22ce;"></span> Octave Dev (APTL)</span>`;
+      } else if (ttLower === 'j5' || ttLower === 'octave') {
         return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(99, 102, 241, 0.12); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.3);"><span class="badge-dot" style="background:#6366f1;"></span> Octave</span>`;
       } else if (ttLower === 'j5dev' || ttLower === 'octavedev' || ttLower === 'j5_dev') {
         return `<span class="badge" style="font-size: 10px; padding: 1px 6px; background: rgba(147, 51, 234, 0.12); color: #7e22ce; border: 1px solid rgba(147, 51, 234, 0.3);"><span class="badge-dot" style="background:#9333ea;"></span> Octave Dev</span>`;
@@ -2812,9 +2855,17 @@ function renderMappingsTable() {
       const u = (defaultJ5Url !== '--' ? defaultJ5Url : null) || m.target_endpoint_url_j5 || (targetTypes.includes('j5') && !prodOracleType ? m.target_endpoint_url : null) || defaultJ5Url;
       urlLines.push(`<div><span style="font-size: 9px; font-weight: 600; color: #4f46e5;">OCTAVE:</span> <span class="path-code" style="font-size: 10px; display: inline-block;" title="${escapeHtml(u)}">${escapeHtml(u)}</span></div>`);
     }
+    if (targetTypes.includes('j5_taglist')) {
+      const u = (defaultJ5TagListUrl !== '--' ? defaultJ5TagListUrl : null) || m.target_endpoint_url_j5_taglist || defaultJ5TagListUrl;
+      urlLines.push(`<div><span style="font-size: 9px; font-weight: 600; color: #3730a3;">OCTAVE APTL:</span> <span class="path-code" style="font-size: 10px; display: inline-block;" title="${escapeHtml(u)}">${escapeHtml(u)}</span></div>`);
+    }
     if (targetTypes.includes('j5dev') || targetTypes.includes('octavedev')) {
       const u = (defaultJ5DevUrl !== '--' ? defaultJ5DevUrl : null) || m.target_endpoint_url_j5dev || defaultJ5DevUrl;
       urlLines.push(`<div><span style="font-size: 9px; font-weight: 600; color: #7e22ce;">OCTAVE DEV:</span> <span class="path-code" style="font-size: 10px; display: inline-block;" title="${escapeHtml(u)}">${escapeHtml(u)}</span></div>`);
+    }
+    if (targetTypes.includes('j5dev_taglist')) {
+      const u = (defaultJ5DevTagListUrl !== '--' ? defaultJ5DevTagListUrl : null) || m.target_endpoint_url_j5dev_taglist || defaultJ5DevTagListUrl;
+      urlLines.push(`<div><span style="font-size: 9px; font-weight: 600; color: #6b21a8;">OCTAVE DEV APTL:</span> <span class="path-code" style="font-size: 10px; display: inline-block;" title="${escapeHtml(u)}">${escapeHtml(u)}</span></div>`);
     }
     const urlsDisplay = urlLines.length > 0 ? urlLines.join("") : `<span class="path-code" style="font-size: 10px;">${escapeHtml(m.target_endpoint_url || '--')}</span>`;
 
@@ -2906,17 +2957,23 @@ function handleModalTargetEndpointsChange() {
   const chkOracle = document.getElementById("modal-target-oracle")?.checked;
   const chkDev = document.getElementById("modal-target-oracledev")?.checked;
   const chkJ5 = document.getElementById("modal-target-j5")?.checked;
+  const chkJ5TagList = document.getElementById("modal-target-j5-taglist")?.checked;
   const chkJ5Dev = document.getElementById("modal-target-j5dev")?.checked;
+  const chkJ5DevTagList = document.getElementById("modal-target-j5dev-taglist")?.checked;
 
   const rowOracle = document.getElementById("row-url-oracle");
   const rowDev = document.getElementById("row-url-oracledev");
   const rowJ5 = document.getElementById("row-url-j5");
+  const rowJ5TagList = document.getElementById("row-url-j5-taglist");
   const rowJ5Dev = document.getElementById("row-url-j5dev");
+  const rowJ5DevTagList = document.getElementById("row-url-j5dev-taglist");
 
   if (rowOracle) rowOracle.style.display = chkOracle ? "block" : "none";
   if (rowDev) rowDev.style.display = chkDev ? "block" : "none";
   if (rowJ5) rowJ5.style.display = chkJ5 ? "block" : "none";
+  if (rowJ5TagList) rowJ5TagList.style.display = chkJ5TagList ? "block" : "none";
   if (rowJ5Dev) rowJ5Dev.style.display = chkJ5Dev ? "block" : "none";
+  if (rowJ5DevTagList) rowJ5DevTagList.style.display = chkJ5DevTagList ? "block" : "none";
 
   const defaultOrdsUrl = buildOracleEndpointUrl(currentSettings?.oracle_erp?.base_url, currentSettings?.oracle_erp?.resource_endpoint)
     || "https://gda83ebb4f9065b-ecoatpdev1.adb.ap-singapore-1.oraclecloudapps.com/ords/pims_int/Final_Discharge_Effluent/";
@@ -2925,17 +2982,23 @@ function handleModalTargetEndpointsChange() {
     || "https://gda83ebb4f9065b-ecoatpdev1.adb.ap-singapore-1.oraclecloudapps.com/ords/pims_int/Final_Discharge_Effluent/";
 
   const defaultJ5Url = currentSettings?.j5_endpoint?.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=purchaseorder";
-  const defaultJ5DevUrl = currentSettings?.j5dev_endpoint?.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=purchaseorder";
+  const defaultJ5TagListUrl = currentSettings?.j5_endpoint?.taglist_url || defaultJ5Url;
+  const defaultJ5DevUrl = currentSettings?.j5dev_endpoint?.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook";
+  const defaultJ5DevTagListUrl = currentSettings?.j5dev_endpoint?.taglist_url || defaultJ5DevUrl;
 
   const inputOracle = document.getElementById("modal-target-endpoint-url");
   const inputDev = document.getElementById("modal-target-endpoint-url-dev");
   const inputJ5 = document.getElementById("modal-target-endpoint-url-j5");
+  const inputJ5TagList = document.getElementById("modal-target-endpoint-url-j5-taglist");
   const inputJ5Dev = document.getElementById("modal-target-endpoint-url-j5dev");
+  const inputJ5DevTagList = document.getElementById("modal-target-endpoint-url-j5dev-taglist");
 
   if (chkOracle && inputOracle && !inputOracle.value) inputOracle.value = defaultOrdsUrl;
   if (chkDev && inputDev && !inputDev.value) inputDev.value = defaultDevOrdsUrl;
   if (chkJ5 && inputJ5 && !inputJ5.value) inputJ5.value = defaultJ5Url;
+  if (chkJ5TagList && inputJ5TagList && !inputJ5TagList.value) inputJ5TagList.value = defaultJ5TagListUrl;
   if (chkJ5Dev && inputJ5Dev && !inputJ5Dev.value) inputJ5Dev.value = defaultJ5DevUrl;
+  if (chkJ5DevTagList && inputJ5DevTagList && !inputJ5DevTagList.value) inputJ5DevTagList.value = defaultJ5DevTagListUrl;
 
   const testBox = document.getElementById("modal-endpoint-test-box");
   if (testBox) {
@@ -2965,7 +3028,9 @@ function openMappingModal(mapping = null, index = -1) {
     || "https://gda83ebb4f9065b-ecoatpdev1.adb.ap-singapore-1.oraclecloudapps.com/ords/pims_int/Final_Discharge_Effluent/";
 
   const defaultJ5Url = currentSettings?.j5_endpoint?.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=purchaseorder";
+  const defaultJ5TagListUrl = currentSettings?.j5_endpoint?.taglist_url || defaultJ5Url;
   const defaultJ5DevUrl = currentSettings?.j5dev_endpoint?.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook";
+  const defaultJ5DevTagListUrl = currentSettings?.j5dev_endpoint?.taglist_url || defaultJ5DevUrl;
 
   if (mapping) {
     title.textContent = "Edit Attribute Mapping";
@@ -2985,7 +3050,9 @@ function openMappingModal(mapping = null, index = -1) {
     const chkOracle = document.getElementById("modal-target-oracle");
     const chkDev = document.getElementById("modal-target-oracledev");
     const chkJ5 = document.getElementById("modal-target-j5");
+    const chkJ5TagList = document.getElementById("modal-target-j5-taglist");
     const chkJ5Dev = document.getElementById("modal-target-j5dev");
+    const chkJ5DevTagList = document.getElementById("modal-target-j5dev-taglist");
 
     const ttLowerList = targetTypes.map(t => String(t).toLowerCase());
     const hasOracleProd = ttLowerList.some(t => t === "oracle" || (t.startsWith("oracle_") && t !== "oracle_dev"));
@@ -2993,12 +3060,16 @@ function openMappingModal(mapping = null, index = -1) {
     if (chkOracle) chkOracle.checked = hasOracleProd;
     if (chkDev) chkDev.checked = hasOracleDev;
     if (chkJ5) chkJ5.checked = ttLowerList.includes("j5") || ttLowerList.includes("octave");
+    if (chkJ5TagList) chkJ5TagList.checked = ttLowerList.includes("j5_taglist") || ttLowerList.includes("octave_taglist");
     if (chkJ5Dev) chkJ5Dev.checked = ttLowerList.includes("j5dev") || ttLowerList.includes("octavedev") || ttLowerList.includes("j5_dev");
+    if (chkJ5DevTagList) chkJ5DevTagList.checked = ttLowerList.includes("j5dev_taglist") || ttLowerList.includes("octavedev_taglist");
 
     document.getElementById("modal-target-endpoint-url").value = sanitizeEndpointUrl(mapping.target_endpoint_url_oracle || (hasOracleProd ? mapping.target_endpoint_url : "") || defaultOrdsUrl);
     document.getElementById("modal-target-endpoint-url-dev").value = sanitizeEndpointUrl(mapping.target_endpoint_url_dev || (hasOracleDev ? mapping.target_endpoint_url : "") || defaultDevOrdsUrl);
     document.getElementById("modal-target-endpoint-url-j5").value = sanitizeEndpointUrl(defaultJ5Url || mapping.target_endpoint_url_j5 || (ttLowerList.includes("j5") && !hasOracleProd ? mapping.target_endpoint_url : ""));
+    if (document.getElementById("modal-target-endpoint-url-j5-taglist")) document.getElementById("modal-target-endpoint-url-j5-taglist").value = sanitizeEndpointUrl(defaultJ5TagListUrl || mapping.target_endpoint_url_j5_taglist);
     document.getElementById("modal-target-endpoint-url-j5dev").value = sanitizeEndpointUrl(defaultJ5DevUrl || mapping.target_endpoint_url_j5dev);
+    if (document.getElementById("modal-target-endpoint-url-j5dev-taglist")) document.getElementById("modal-target-endpoint-url-j5dev-taglist").value = sanitizeEndpointUrl(defaultJ5DevTagListUrl || mapping.target_endpoint_url_j5dev_taglist);
 
     handleModalTargetEndpointsChange();
 
@@ -3027,17 +3098,23 @@ function openMappingModal(mapping = null, index = -1) {
     const chkOracle = document.getElementById("modal-target-oracle");
     const chkDev = document.getElementById("modal-target-oracledev");
     const chkJ5 = document.getElementById("modal-target-j5");
+    const chkJ5TagList = document.getElementById("modal-target-j5-taglist");
     const chkJ5Dev = document.getElementById("modal-target-j5dev");
+    const chkJ5DevTagList = document.getElementById("modal-target-j5dev-taglist");
 
     if (chkOracle) chkOracle.checked = true;
     if (chkDev) chkDev.checked = false;
     if (chkJ5) chkJ5.checked = false;
+    if (chkJ5TagList) chkJ5TagList.checked = false;
     if (chkJ5Dev) chkJ5Dev.checked = false;
+    if (chkJ5DevTagList) chkJ5DevTagList.checked = false;
 
     document.getElementById("modal-target-endpoint-url").value = defaultOrdsUrl;
     document.getElementById("modal-target-endpoint-url-dev").value = defaultDevOrdsUrl;
     document.getElementById("modal-target-endpoint-url-j5").value = defaultJ5Url;
+    if (document.getElementById("modal-target-endpoint-url-j5-taglist")) document.getElementById("modal-target-endpoint-url-j5-taglist").value = defaultJ5TagListUrl;
     document.getElementById("modal-target-endpoint-url-j5dev").value = defaultJ5DevUrl;
+    if (document.getElementById("modal-target-endpoint-url-j5dev-taglist")) document.getElementById("modal-target-endpoint-url-j5dev-taglist").value = defaultJ5DevTagListUrl;
 
     handleModalTargetEndpointsChange();
 
@@ -3082,6 +3159,12 @@ async function handleModalTestEndpoint(targetType = 'oracle') {
   if (targetType === "oracledev") {
     url = document.getElementById("modal-target-endpoint-url-dev")?.value?.trim();
     epName = "Oracle Dev";
+  } else if (targetType === "j5_taglist" || targetType === "octave_taglist") {
+    url = document.getElementById("modal-target-endpoint-url-j5-taglist")?.value?.trim();
+    epName = "Octave Prod (APTL)";
+  } else if (targetType === "j5dev_taglist" || targetType === "octavedev_taglist") {
+    url = document.getElementById("modal-target-endpoint-url-j5dev-taglist")?.value?.trim();
+    epName = "Octave Dev (APTL)";
   } else if (targetType === "j5" || targetType === "octave") {
     url = document.getElementById("modal-target-endpoint-url-j5")?.value?.trim();
     epName = "Octave";
@@ -3141,7 +3224,13 @@ async function testTableEndpoint(idx) {
     const ttLower = String(tt).toLowerCase();
     let url = "";
     let label = "Oracle";
-    if (ttLower === 'j5' || ttLower === 'octave') {
+    if (ttLower === 'j5_taglist' || ttLower === 'octave_taglist') {
+      url = currentSettings?.j5_endpoint?.taglist_url || currentSettings?.j5_endpoint?.url || m.target_endpoint_url_j5_taglist;
+      label = "Octave Prod (APTL)";
+    } else if (ttLower === 'j5dev_taglist' || ttLower === 'octavedev_taglist') {
+      url = currentSettings?.j5dev_endpoint?.taglist_url || currentSettings?.j5dev_endpoint?.url || m.target_endpoint_url_j5dev_taglist;
+      label = "Octave Dev (APTL)";
+    } else if (ttLower === 'j5' || ttLower === 'octave') {
       url = currentSettings?.j5_endpoint?.url || m.target_endpoint_url_j5 || (m.target_endpoint_url && m.target_endpoint_url.toLowerCase().includes('hxgnsmartcloud') ? m.target_endpoint_url : null);
       label = "Octave";
     } else if (ttLower === 'j5dev' || ttLower === 'octavedev' || ttLower === 'j5_dev') {
@@ -3236,7 +3325,9 @@ function handleSaveMappingModal(e) {
   if (document.getElementById("modal-target-oracle")?.checked) targetTypes.push(existingOracleProdType);
   if (document.getElementById("modal-target-oracledev")?.checked) targetTypes.push(existingOracleDevType === "oracle_dev" ? "oracledev" : existingOracleDevType);
   if (document.getElementById("modal-target-j5")?.checked) targetTypes.push("j5");
+  if (document.getElementById("modal-target-j5-taglist")?.checked) targetTypes.push("j5_taglist");
   if (document.getElementById("modal-target-j5dev")?.checked) targetTypes.push("j5dev");
+  if (document.getElementById("modal-target-j5dev-taglist")?.checked) targetTypes.push("j5dev_taglist");
 
   if (targetTypes.length === 0) {
     showToast("Please select at least one destination endpoint (Oracle, Oracle Dev, Octave, or Octave Dev).", "warning");
@@ -3272,7 +3363,9 @@ function handleSaveMappingModal(e) {
   const urlOracle = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url").value.trim());
   const urlDev = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url-dev").value.trim());
   const urlJ5 = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url-j5").value.trim());
+  const urlJ5TagList = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url-j5-taglist")?.value?.trim() || "");
   const urlJ5Dev = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url-j5dev").value.trim());
+  const urlJ5DevTagList = sanitizeEndpointUrl(document.getElementById("modal-target-endpoint-url-j5dev-taglist")?.value?.trim() || "");
 
   // Primary URL for backward compatibility
   let primaryTargetUrl = urlOracle;
@@ -3280,7 +3373,9 @@ function handleSaveMappingModal(e) {
   const hasSavedOracleDev = targetTypes.some(t => t === "oracledev" || t.startsWith("oracledev_"));
   if (!primaryTargetUrl || !hasSavedOracleProd) {
     if (hasSavedOracleDev) primaryTargetUrl = urlDev;
+    else if (targetTypes.includes("j5_taglist")) primaryTargetUrl = urlJ5TagList || urlJ5;
     else if (targetTypes.includes("j5")) primaryTargetUrl = urlJ5;
+    else if (targetTypes.includes("j5dev_taglist")) primaryTargetUrl = urlJ5DevTagList || urlJ5Dev;
     else primaryTargetUrl = urlJ5Dev;
   }
 
@@ -3299,7 +3394,9 @@ function handleSaveMappingModal(e) {
     target_endpoint_url_oracle: urlOracle,
     target_endpoint_url_dev: urlDev,
     target_endpoint_url_j5: urlJ5,
+    target_endpoint_url_j5_taglist: urlJ5TagList,
     target_endpoint_url_j5dev: urlJ5Dev,
+    target_endpoint_url_j5dev_taglist: urlJ5DevTagList,
     tag: tagVal,
     description: descVal,
     limit: limitVal,
@@ -4174,6 +4271,7 @@ async function loadSettingsIntoForm() {
     const j5 = currentSettings.j5_endpoint || {};
     const j5EnabledEl = document.getElementById("setting-j5-enabled");
     const j5UrlEl = document.getElementById("setting-j5-url");
+    const j5TagListUrlEl = document.getElementById("setting-j5-taglist-url");
     const j5UserEl = document.getElementById("setting-j5-username");
     const j5PassEl = document.getElementById("setting-j5-password");
     const j5TenantEl = document.getElementById("setting-j5-tenant-id");
@@ -4181,6 +4279,7 @@ async function loadSettingsIntoForm() {
 
     if (j5EnabledEl) j5EnabledEl.checked = j5.enabled !== undefined ? !!j5.enabled : true;
     if (j5UrlEl) j5UrlEl.value = j5.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=purchaseorder";
+    if (j5TagListUrlEl) j5TagListUrlEl.value = j5.taglist_url || j5.url || "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook";
     if (j5UserEl) j5UserEl.value = j5.username || "HIRUJR_JZNOT1742577235_TST";
     if (j5PassEl) j5PassEl.value = j5.password || "kah4YAH!bvm-vkt_jzd";
     if (j5TenantEl) j5TenantEl.value = j5.tenant_id || "JZNOT1742577235_TST";
@@ -4190,6 +4289,7 @@ async function loadSettingsIntoForm() {
     const j5dev = currentSettings.j5dev_endpoint || {};
     const j5devEnabledEl = document.getElementById("setting-j5dev-enabled");
     const j5devUrlEl = document.getElementById("setting-j5dev-url");
+    const j5devTagListUrlEl = document.getElementById("setting-j5dev-taglist-url");
     const j5devUserEl = document.getElementById("setting-j5dev-username");
     const j5devPassEl = document.getElementById("setting-j5dev-password");
     const j5devTenantEl = document.getElementById("setting-j5dev-tenant-id");
@@ -4197,6 +4297,7 @@ async function loadSettingsIntoForm() {
 
     if (j5devEnabledEl) j5devEnabledEl.checked = j5dev.enabled !== undefined ? !!j5dev.enabled : false;
     if (j5devUrlEl) j5devUrlEl.value = j5dev.url || "";
+    if (j5devTagListUrlEl) j5devTagListUrlEl.value = j5dev.taglist_url || j5dev.url || "";
     if (j5devUserEl) j5devUserEl.value = j5dev.username || "";
     if (j5devPassEl) j5devPassEl.value = j5dev.password || "";
     if (j5devTenantEl) j5devTenantEl.value = j5dev.tenant_id || "";
@@ -4823,7 +4924,9 @@ function populateHistoryEndpointOptions(customEpsOverride = null) {
 
   const octaveOptions = [
     { value: "J5", label: "Octave", count: counts["J5"] || 0 },
-    { value: "J5DEV", label: "Octave Dev", count: counts["J5DEV"] || 0 }
+    { value: "J5_TAGLIST", label: "Octave Prod (APTL)", count: counts["J5_TAGLIST"] || 0 },
+    { value: "J5DEV", label: "Octave Dev", count: counts["J5DEV"] || 0 },
+    { value: "J5DEV_TAGLIST", label: "Octave Dev (APTL)", count: counts["J5DEV_TAGLIST"] || 0 }
   ];
 
   const allDynamicOptions = [...prodOptions, ...devOptions, ...octaveOptions];
@@ -5080,6 +5183,7 @@ function collectSettingsFromForm() {
     j5_endpoint: {
       enabled: document.getElementById("setting-j5-enabled") ? document.getElementById("setting-j5-enabled").checked : true,
       url: document.getElementById("setting-j5-url") ? document.getElementById("setting-j5-url").value.trim() : "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
+      taglist_url: document.getElementById("setting-j5-taglist-url") ? document.getElementById("setting-j5-taglist-url").value.trim() : "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
       auth_type: "basic",
       username: document.getElementById("setting-j5-username") ? document.getElementById("setting-j5-username").value.trim() : "HIRUJR_JZNOT1742577235_TST",
       password: document.getElementById("setting-j5-password") ? document.getElementById("setting-j5-password").value : "kah4YAH!bvm-vkt_jzd",
@@ -5089,6 +5193,7 @@ function collectSettingsFromForm() {
     j5dev_endpoint: {
       enabled: document.getElementById("setting-j5dev-enabled") ? document.getElementById("setting-j5dev-enabled").checked : false,
       url: document.getElementById("setting-j5dev-url") ? document.getElementById("setting-j5dev-url").value.trim() : "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
+      taglist_url: document.getElementById("setting-j5dev-taglist-url") ? document.getElementById("setting-j5dev-taglist-url").value.trim() : "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
       auth_type: "basic",
       username: document.getElementById("setting-j5dev-username") ? document.getElementById("setting-j5dev-username").value.trim() : "",
       password: document.getElementById("setting-j5dev-password") ? document.getElementById("setting-j5dev-password").value : "",

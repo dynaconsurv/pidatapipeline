@@ -105,7 +105,7 @@ def should_exclude(rel_path: str) -> bool:
         return True
 
     # Exclude local scratch/documentation/screenshot/diagnostic artifacts in root
-    if norm.startswith(("not working ", "runtime_architecture.")):
+    if norm.startswith(("not working ", "octave new endpoint", "issue mapping", "runtime_architecture.")):
         return True
     if "/" not in norm and norm.endswith((".pdf", ".png", ".jpeg", ".jpg", ".xlsx", ".xls", ".xml")):
         return True

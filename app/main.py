@@ -504,7 +504,7 @@ def test_mapping_endpoint(data: Dict[str, Any]):
             target_type = "oracle"
 
     stored = load_settings()
-    if target_type in ("j5", "octave"):
+    if target_type in ("j5", "octave", "j5_taglist", "j5taglist", "octave_taglist", "octave_pitaglist", "pitaglist"):
         j5_config = dict(stored.get("j5_endpoint", {}))
         if data.get("username"):
             j5_config["username"] = data.get("username")
@@ -513,7 +513,7 @@ def test_mapping_endpoint(data: Dict[str, Any]):
         client = J5Client(j5_config)
         result = client.test_connection(test_url=endpoint_url)
         return result
-    elif target_type in ("j5dev", "j5_dev", "octavedev", "octave_dev"):
+    elif target_type in ("j5dev", "j5_dev", "octavedev", "octave_dev", "j5dev_taglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"):
         j5dev_config = dict(stored.get("j5dev_endpoint", {}))
         if data.get("username"):
             j5dev_config["username"] = data.get("username")
@@ -600,7 +600,53 @@ def preview_erp_payload():
 
         for t_type in target_types:
             t_lower = str(t_type).strip().lower()
-            if t_lower in ("j5", "octave"):
+            if t_lower in ("j5_taglist", "j5taglist", "octave_taglist", "octave_pitaglist", "pitaglist"):
+                target_url = j5_cfg.get("taglist_url") or m.get("target_endpoint_url_j5_taglist") or j5_cfg.get("url") or DEFAULT_J5_URL
+                tl_payload = J5Client.build_taglist_payload(
+                    tags=[{"TagName": tag_val or attr_name, "Value": sample_val, "UOM": uom_val}],
+                    event_time=now_iso,
+                    area="800 - Renewable Fuel Production (RFP)",
+                    role="APTL",
+                    category="PITagList"
+                )
+                tenant_id = j5_cfg.get("tenant_id") or "JZNOT1742577235_TST"
+                previews.append({
+                    "target_type": "Octave Prod (APTL)",
+                    "target_endpoint": target_url,
+                    "http_method": "POST",
+                    "auth_type": "HTTP Basic Auth",
+                    "headers": {
+                        "Content-Type": "text/plain",
+                        "Accept": "application/json, text/plain, */*",
+                        "Authorization": f"Basic [{j5_cfg.get('username') or 'HIRUJR_JZNOT1742577235_TST'}:***]",
+                        "X-Tenant-Id": tenant_id
+                    },
+                    "body": tl_payload
+                })
+            elif t_lower in ("j5dev_taglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"):
+                target_url = j5dev_cfg.get("taglist_url") or m.get("target_endpoint_url_j5dev_taglist") or j5dev_cfg.get("url") or DEFAULT_J5_URL
+                tl_payload = J5Client.build_taglist_payload(
+                    tags=[{"TagName": tag_val or attr_name, "Value": sample_val, "UOM": uom_val}],
+                    event_time=now_iso,
+                    area="800 - Renewable Fuel Production (RFP)",
+                    role="APTL",
+                    category="PITagList"
+                )
+                tenant_id = j5dev_cfg.get("tenant_id") or "JZNOT1742577235_TST"
+                previews.append({
+                    "target_type": "Octave Dev (APTL)",
+                    "target_endpoint": target_url,
+                    "http_method": "POST",
+                    "auth_type": "HTTP Basic Auth",
+                    "headers": {
+                        "Content-Type": "text/plain",
+                        "Accept": "application/json, text/plain, */*",
+                        "Authorization": f"Basic [{j5dev_cfg.get('username') or 'HIRUJR_JZNOT1742577235_TST'}:***]",
+                        "X-Tenant-Id": tenant_id
+                    },
+                    "body": tl_payload
+                })
+            elif t_lower in ("j5", "octave"):
                 target_url = j5_cfg.get("url") or m.get("target_endpoint_url_j5") or (raw_target if "hxgnsmartcloud" in raw_target.lower() else None) or DEFAULT_J5_URL
                 j5_payload = J5Client.build_j5_payload(sample_attr, mapping=m, target_type="j5")
                 tenant_id = j5_cfg.get("tenant_id") or "JZNOT1742577235_TST"
@@ -1003,7 +1049,19 @@ def bulk_upload_preview_payload(data: Dict[str, Any]):
     std_row = extract_standard_telemetry_row(row, column_mapping)
     row_ts = std_row.get("timestamp") or datetime.now(timezone.utc).isoformat()
     
-    if target_type in ("j5", "octave"):
+    if target_type in ("j5_taglist", "j5dev_taglist", "octave_taglist", "octavedev_taglist"):
+        payload = J5Client.build_taglist_payload(
+            tags=[{
+                "TagName": std_row.get("tag") or std_row.get("name") or "TAG",
+                "Value": std_row.get("value"),
+                "UOM": std_row.get("uom") or ""
+            }],
+            event_time=row_ts,
+            area=str((std_row.get("extra_fields") or {}).get("Area") or (std_row.get("extra_fields") or {}).get("Unit") or ""),
+            role=str((std_row.get("extra_fields") or {}).get("Role") or ""),
+            category="PITagList"
+        )
+    elif target_type in ("j5", "octave"):
         payload = J5Client.build_j5_payload(std_row, mapping=None, skip_params=skip_params, received_at=row_ts)
     elif target_type in ("j5dev", "octavedev", "j5_dev"):
         payload = J5Client.build_j5_payload(std_row, mapping=None, skip_params=skip_params, received_at=row_ts)
@@ -1046,7 +1104,13 @@ def bulk_upload_dispatch_chunk(data: Dict[str, Any]):
     skip_params = {p.strip().lower() for p in skip_str.replace(";", ",").split(",") if p.strip()}
 
     target_endpoint_url = ""
-    if target_type in ("j5", "octave"):
+    if target_type in ("j5_taglist", "octave_taglist"):
+        client = J5Client(j5_cfg)
+        target_endpoint_url = sanitize_endpoint_url(override_url or j5_cfg.get("taglist_url") or j5_cfg.get("url") or DEFAULT_J5_URL)
+    elif target_type in ("j5dev_taglist", "octavedev_taglist"):
+        client = J5Client(j5dev_cfg)
+        target_endpoint_url = sanitize_endpoint_url(override_url or j5dev_cfg.get("taglist_url") or j5dev_cfg.get("url") or DEFAULT_J5_URL)
+    elif target_type in ("j5", "octave"):
         client = J5Client(j5_cfg)
         target_endpoint_url = sanitize_endpoint_url(override_url or j5_cfg.get("url") or DEFAULT_J5_URL)
     elif target_type in ("j5dev", "octavedev", "j5_dev"):
@@ -1110,7 +1174,11 @@ def bulk_upload_dispatch_chunk(data: Dict[str, Any]):
                     "ORACLEDEV_UTILITY" if "utility" in t_low and "dev" in t_low else (
                         "ORACLEDEV" if "dev" in t_low and "oracle" in t_low else (
                     "ORACLE" if "oracle" in t_low else (
-                        "J5DEV" if "dev" in t_low else "J5"
+                        "J5DEV_TAGLIST" if ("taglist" in t_low and "dev" in t_low) else (
+                            "J5_TAGLIST" if "taglist" in t_low else (
+                                "J5DEV" if "dev" in t_low else "J5"
+                            )
+                        )
                             )
                         )
                     )
@@ -1123,7 +1191,19 @@ def bulk_upload_dispatch_chunk(data: Dict[str, Any]):
             std_row = extract_standard_telemetry_row(row, column_mapping)
             row_ts = std_row.get("timestamp") or datetime.now(timezone.utc).isoformat()
 
-            if target_type in ("j5", "octave", "j5dev", "octavedev", "j5_dev"):
+            if target_type in ("j5_taglist", "j5dev_taglist", "octave_taglist", "octavedev_taglist"):
+                payload = J5Client.build_taglist_payload(
+                    tags=[{
+                        "TagName": std_row.get("tag") or std_row.get("name") or "TAG",
+                        "Value": std_row.get("value"),
+                        "UOM": std_row.get("uom") or ""
+                    }],
+                    event_time=row_ts,
+                    area=str((std_row.get("extra_fields") or {}).get("Area") or (std_row.get("extra_fields") or {}).get("Unit") or ""),
+                    role=str((std_row.get("extra_fields") or {}).get("Role") or ""),
+                    category="PITagList"
+                )
+            elif target_type in ("j5", "octave", "j5dev", "octavedev", "j5_dev"):
                 payload = J5Client.build_j5_payload(std_row, mapping=None, skip_params=skip_params, received_at=row_ts)
             else:
                 payload = build_destination_payload(

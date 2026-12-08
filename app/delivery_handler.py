@@ -21,7 +21,7 @@ from app.storage import (
 )
 from app.config import load_settings, load_mappings, save_mappings, get_oracle_custom_endpoints, normalize_oracle_endpoint_key
 from app.oracle_erp_client import OracleERPCloudClient, format_ords_timestamp, sanitize_endpoint_url, build_oracle_endpoint_url
-from app.j5_client import J5Client, DEFAULT_J5_URL, format_j5_timestamp
+from app.j5_client import J5Client, DEFAULT_J5_URL, format_j5_timestamp, format_octave_event_time
 from app.field_mapper import build_destination_payload
 
 
@@ -73,7 +73,9 @@ TARGET_PARAM_ALIASES: Dict[str, Tuple[str, ...]] = {
     "oracledev_utility": ("oracledev_utility", "oracle_dev_utility", "dev_utility"),
     "oracledev_production": ("oracledev_production", "oracle_dev_production", "dev_production", "dev_daily_production", "oracledev_daily_production", "dev_daily_output"),
     "j5": ("j5", "jf", "octave"),
+    "j5_taglist": ("j5_taglist", "j5taglist", "octave_taglist", "octavetaglist", "octave_pitaglist", "pitaglist"),
     "j5dev": ("j5dev", "jfdev", "j5_dev", "jf_dev", "octavedev", "octave_dev"),
+    "j5dev_taglist": ("j5dev_taglist", "j5devtaglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"),
 }
 
 ENDPOINT_PARAM_KEYS = {
@@ -152,6 +154,7 @@ def resolve_endpoint_and_env_targets(
     wants_oracle_utility = False
     wants_oracle_production = False
     wants_octave = False
+    wants_octave_taglist = False
     wants_custom_keys: List[str] = []
     custom_urls: Dict[str, str] = {}
 
@@ -176,7 +179,7 @@ def resolve_endpoint_and_env_targets(
     generic_words = {
         "oracle", "oracledev", "prod", "dev", "test", "tst",
         "effluent", "utility", "utilities", "production", "daily", "output",
-        "octave", "j5", "jf", "data", "int", "pims"
+        "octave", "j5", "jf", "taglist", "pitaglist", "data", "int", "pims"
     }
 
     for t in tokens:
@@ -221,6 +224,11 @@ def resolve_endpoint_and_env_targets(
             wants_oracle_effluent = True
             if t.startswith(("http://", "https://")):
                 key = "oracledev" if is_test else "oracle"
+                custom_urls[key] = t
+        elif "taglist" in t or "pitaglist" in t or "tag_list" in t:
+            wants_octave_taglist = True
+            if t.startswith(("http://", "https://")):
+                key = "j5dev_taglist" if is_test else "j5_taglist"
                 custom_urls[key] = t
         elif any(o in t for o in ("octave", "j5", "jf")):
             wants_octave = True
@@ -271,11 +279,19 @@ def resolve_endpoint_and_env_targets(
             enabled_targets.append("j5")
             disabled_targets.append("j5dev")
 
+    if wants_octave_taglist:
+        if is_test:
+            enabled_targets.append("j5dev_taglist")
+            disabled_targets.append("j5_taglist")
+        else:
+            enabled_targets.append("j5_taglist")
+            disabled_targets.append("j5dev_taglist")
+
     # When explicit Endpoint is provided, any other target not requested is explicitly disabled
     all_possible = [
         "oracle", "oracle_utility", "oracle_production",
         "oracledev", "oracledev_utility", "oracledev_production",
-        "j5", "j5dev"
+        "j5", "j5_taglist", "j5dev", "j5dev_taglist"
     ]
     for ce in custom_eps:
         ck = ce["key"]
@@ -474,7 +490,9 @@ def extract_direct_telemetry_record(
 
     lower_map = {str(k).strip().lower(): v for k, v in item_dict.items() if k is not None}
 
-    # Identify if direct variables exist
+    # Identify if direct variables exist (note: a nested dict under 'tag' is an Octave TagList object, not a direct record)
+    if isinstance(lower_map.get("tag"), dict) or isinstance(lower_map.get("tags"), dict) or isinstance(lower_map.get("taglist"), list):
+        return None
     has_tagname = any(k in lower_map for k in ("tagname", "tag_name", "meter_tag"))
     has_tag = has_tagname or ("tag" in lower_map and "notification" not in str(lower_map.get("tag", "")).lower())
     has_attr_key = any(k in lower_map for k in ("attribute", "attribute_name", "attributename", "attribute name", "name"))
@@ -640,6 +658,160 @@ def extract_direct_telemetry_record(
     return res_record
 
 
+def extract_octave_taglist_headers(
+    headers: Optional[Dict[str, str]] = None,
+    raw_data: Any = None
+) -> Dict[str, Any]:
+    """
+    Extracts Octave PITagList metadata sent by PI Notifications via HTTP headers
+    (Role, Unit, Eventtime, optional Category) with fallback to top-level body fields.
+    Returns dict with keys: role, unit, area, eventtime, category, has_header_params.
+    """
+    h_lower = {str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items() if k is not None and v is not None}
+    b_lower = {str(k).strip().lower(): v for k, v in raw_data.items() if k is not None} if isinstance(raw_data, dict) else {}
+
+    h_role = h_lower.get("role") or h_lower.get("x-role") or ""
+    h_unit = h_lower.get("unit") or h_lower.get("area") or h_lower.get("x-unit") or h_lower.get("x-area") or ""
+    h_eventtime = h_lower.get("eventtime") or h_lower.get("event_time") or h_lower.get("event-time") or h_lower.get("x-eventtime") or ""
+    h_category = h_lower.get("category") or h_lower.get("x-category") or ""
+
+    has_header_params = bool(h_role or h_unit or h_eventtime)
+
+    role = h_role or (str(b_lower.get("role")).strip() if b_lower.get("role") is not None else "")
+    unit = h_unit or (str(b_lower.get("area")).strip() if b_lower.get("area") is not None else (str(b_lower.get("unit")).strip() if b_lower.get("unit") is not None else ""))
+    eventtime = h_eventtime or (
+        str(b_lower.get("eventtime") or b_lower.get("event_time") or "").strip()
+        if (b_lower.get("eventtime") is not None or b_lower.get("event_time") is not None)
+        else ""
+    )
+    category = h_category or (str(b_lower.get("category")).strip() if b_lower.get("category") is not None else "") or "PITagList"
+
+    return {
+        "role": role,
+        "unit": unit,
+        "area": unit,
+        "eventtime": eventtime,
+        "category": category,
+        "has_header_params": has_header_params,
+    }
+
+
+def parse_octave_taglist_entries(
+    raw_data: Any,
+    octave_meta: Dict[str, Any],
+    default_timestamp: str
+) -> List[Dict[str, Any]]:
+    """
+    Parses PI Notification Tag object:
+      {"Tag": {"FBP_Value": 85.6, "FBP_UOM": "degC", "IBP_Value": 12.4, "IBP_UOM": "degC", ...}}
+    or explicit TagList array:
+      {"TagList": [{"TagName": "FBP", "Value": 85.6, "UOM": "degC"}, ...]}
+    into normalized attribute entries preserving tag order and pairing *_Value with *_UOM.
+    """
+    if not isinstance(raw_data, dict):
+        return []
+
+    lower_keys = {str(k).strip().lower(): k for k in raw_data.keys() if k is not None}
+    event_ts = octave_meta.get("eventtime") or default_timestamp
+    extra_meta = {
+        "Role": octave_meta.get("role") or "",
+        "Area": octave_meta.get("area") or "",
+        "Unit": octave_meta.get("unit") or "",
+        "EventTime": event_ts,
+        "Category": octave_meta.get("category") or "PITagList",
+    }
+
+    parsed_attrs: List[Dict[str, Any]] = []
+
+    # Case 1: Explicit TagList array
+    tl_key = lower_keys.get("taglist") or lower_keys.get("tag_list")
+    if tl_key and isinstance(raw_data.get(tl_key), list):
+        for item in raw_data[tl_key]:
+            if not isinstance(item, dict):
+                continue
+            item_l = {str(k).strip().lower(): v for k, v in item.items() if k is not None}
+            tag_name = str(item_l.get("tagname") or item_l.get("tag_name") or item_l.get("tag") or item_l.get("name") or "").strip()
+            if not tag_name:
+                continue
+            raw_val = item_l.get("value") if "value" in item_l else item_l.get("val")
+            uom_val = item_l.get("uom") or item_l.get("unit") or ""
+            parsed_attrs.append({
+                "name": tag_name,
+                "tag": tag_name,
+                "description": "",
+                "value": raw_val,
+                "uom": str(uom_val).strip() if uom_val is not None else "",
+                "timestamp": event_ts,
+                "quality": "Good",
+                "extra_fields": dict(extra_meta),
+            })
+        return parsed_attrs
+
+    # Case 2: Nested Tag / Tags dict from PI Notification dot-path construction (Tag.<Name>_Value / Tag.<Name>_UOM)
+    tag_dict_key = None
+    for cand in ("tag", "tags"):
+        orig_k = lower_keys.get(cand)
+        if orig_k and isinstance(raw_data.get(orig_k), dict):
+            tag_dict_key = orig_k
+            break
+
+    if tag_dict_key:
+        tag_dict = raw_data[tag_dict_key]
+        ordered_tags: List[str] = []
+        grouped: Dict[str, Dict[str, Any]] = {}
+
+        for raw_k, raw_v in tag_dict.items():
+            if raw_k is None:
+                continue
+            k_str = str(raw_k).strip()
+            if not k_str:
+                continue
+            k_low = k_str.lower()
+            if k_low.endswith("_value"):
+                base_name = k_str[:-6].strip()
+                field_kind = "value"
+            elif k_low.endswith("_uom"):
+                base_name = k_str[:-4].strip()
+                field_kind = "uom"
+            else:
+                base_name = k_str
+                field_kind = "value"
+
+            if not base_name:
+                continue
+            if base_name not in grouped:
+                ordered_tags.append(base_name)
+                grouped[base_name] = {"value": None, "uom": ""}
+            if field_kind == "value":
+                grouped[base_name]["value"] = raw_v
+            else:
+                grouped[base_name]["uom"] = str(raw_v).strip() if raw_v is not None else ""
+
+        for t_name in ordered_tags:
+            entry = grouped[t_name]
+            val = entry["value"]
+            if isinstance(val, str):
+                s_v = val.strip()
+                if s_v != "":
+                    try:
+                        f_v = float(s_v)
+                        val = int(f_v) if f_v.is_integer() and "." not in s_v else f_v
+                    except Exception:
+                        pass
+            parsed_attrs.append({
+                "name": t_name,
+                "tag": t_name,
+                "description": "",
+                "value": val,
+                "uom": entry["uom"],
+                "timestamp": event_ts,
+                "quality": "Good",
+                "extra_fields": dict(extra_meta),
+            })
+
+    return parsed_attrs
+
+
 def parse_pi_notification_payload(
     raw_data: Any,
     query_params: Optional[Dict[str, str]] = None,
@@ -728,6 +900,8 @@ def parse_pi_notification_payload(
                             top_target_flags.remove(canonical_target)
 
     top_extra_fields: Dict[str, Any] = {}
+    octave_meta = extract_octave_taglist_headers(headers=headers, raw_data=raw_data)
+    is_octave_taglist_payload = False
 
     if isinstance(raw_data, dict):
         body_flags, body_urls, body_dis = extract_target_flags_and_urls(raw_data, fallback_env=top_env)
@@ -746,15 +920,57 @@ def parse_pi_notification_payload(
 
         lower_raw = {str(k).strip().lower(): v for k, v in raw_data.items() if k is not None}
 
+        has_tag_dict = isinstance(lower_raw.get("tag"), dict) or isinstance(lower_raw.get("tags"), dict) or isinstance(lower_raw.get("taglist"), list)
+        is_octave_taglist_payload = bool(
+            has_tag_dict
+            or octave_meta.get("has_header_params")
+            or "j5_taglist" in top_target_flags
+            or "j5dev_taglist" in top_target_flags
+        )
+
+        # Auto-convert j5 -> j5_taglist and j5dev -> j5dev_taglist when additional PI headers (Role/Unit/Eventtime)
+        # or a Tag object/TagList are present on an Octave push
+        if is_octave_taglist_payload:
+            if "j5" in top_target_flags:
+                top_target_flags = ["j5_taglist" if t == "j5" else t for t in top_target_flags]
+                if "j5_taglist" in top_disabled_flags:
+                    top_disabled_flags.remove("j5_taglist")
+                if "j5" not in top_disabled_flags:
+                    top_disabled_flags.append("j5")
+            if "j5dev" in top_target_flags:
+                top_target_flags = ["j5dev_taglist" if t == "j5dev" else t for t in top_target_flags]
+                if "j5dev_taglist" in top_disabled_flags:
+                    top_disabled_flags.remove("j5dev_taglist")
+                if "j5dev" not in top_disabled_flags:
+                    top_disabled_flags.append("j5dev")
+            if not top_target_flags and (has_tag_dict and octave_meta.get("has_header_params")):
+                is_test_env = (top_env or "prod").strip().lower() in ("test", "dev", "development", "tst", "sandbox")
+                auto_tl = "j5dev_taglist" if is_test_env else "j5_taglist"
+                top_target_flags.append(auto_tl)
+                if auto_tl in top_disabled_flags:
+                    top_disabled_flags.remove(auto_tl)
+
         # Prioritize Description, then Tagname, Name, Attribute, or Attribute Name before falling back to NotificationRule
         preferred_attr_title = None
         for key_candidate in ("description", "desc", "tagname", "tag_name", "tag", "name", "attribute", "attribute name", "attributename", "attribute_name"):
             val_candidate = lower_raw.get(key_candidate)
-            if val_candidate is not None:
+            if val_candidate is not None and not isinstance(val_candidate, (dict, list)):
                 val_s = str(val_candidate).strip()
                 if val_s and val_s.lower() not in ("null", "none", "na", "n/a"):
                     preferred_attr_title = val_s
                     break
+
+        if is_octave_taglist_payload and not preferred_attr_title:
+            area_lbl = octave_meta.get("area") or ""
+            role_lbl = octave_meta.get("role") or ""
+            if area_lbl and role_lbl:
+                preferred_attr_title = f"APTL - {area_lbl}" if role_lbl.upper() == "APTL" else f"APTL - {area_lbl} ({role_lbl})"
+            elif area_lbl:
+                preferred_attr_title = f"APTL - {area_lbl}"
+            elif role_lbl:
+                preferred_attr_title = f"APTL ({role_lbl})" if role_lbl.upper() != "APTL" else "APTL"
+            else:
+                preferred_attr_title = "APTL"
 
         body_name = (
             preferred_attr_title or
@@ -800,10 +1016,15 @@ def parse_pi_notification_payload(
             raw_data.get("content")
         )
 
-        # Check if raw_data itself is a direct telemetry record (Tagname, Description, Value, Limit, Result)
-        direct_top = extract_direct_telemetry_record(raw_data, default_timestamp=now_iso, fallback_env=top_env)
+        # Check if raw_data is an Octave PITagList payload (nested Tag dict or TagList array)
+        octave_taglist_attrs = parse_octave_taglist_entries(raw_data, octave_meta, now_iso) if is_octave_taglist_payload else []
 
-        if raw_attrs and isinstance(raw_attrs, list):
+        # Check if raw_data itself is a direct telemetry record (Tagname, Description, Value, Limit, Result)
+        direct_top = None if octave_taglist_attrs else extract_direct_telemetry_record(raw_data, default_timestamp=now_iso, fallback_env=top_env)
+
+        if octave_taglist_attrs:
+            attributes.extend(octave_taglist_attrs)
+        elif raw_attrs and isinstance(raw_attrs, list):
             for item in raw_attrs:
                 if isinstance(item, dict):
                     # Check if item is a direct telemetry record (Tagname, Description, Limit, Result, Value)
@@ -1045,8 +1266,12 @@ def parse_pi_notification_payload(
                 attr["target_flags"] = existing_flags
                 if top_target_urls.get("j5") and not attr.get("target_endpoint_url_j5"):
                     attr["target_endpoint_url_j5"] = top_target_urls["j5"]
+                if top_target_urls.get("j5_taglist") and not attr.get("target_endpoint_url_j5_taglist"):
+                    attr["target_endpoint_url_j5_taglist"] = top_target_urls["j5_taglist"]
                 if top_target_urls.get("j5dev") and not attr.get("target_endpoint_url_j5dev"):
                     attr["target_endpoint_url_j5dev"] = top_target_urls["j5dev"]
+                if top_target_urls.get("j5dev_taglist") and not attr.get("target_endpoint_url_j5dev_taglist"):
+                    attr["target_endpoint_url_j5dev_taglist"] = top_target_urls["j5dev_taglist"]
                 if top_target_urls.get("oracle") and not attr.get("target_endpoint_url_oracle"):
                     attr["target_endpoint_url_oracle"] = top_target_urls["oracle"]
                 if top_target_urls.get("oracle_utility") and not attr.get("target_endpoint_url_oracle_utility"):
@@ -1095,7 +1320,7 @@ def parse_pi_notification_payload(
     return notification_name, event_type, target_path, attributes
 
 
-ALL_CANONICAL_TARGETS = ("oracle", "oracle_utility", "oracle_production", "oracledev", "oracledev_utility", "oracledev_production", "j5", "j5dev")
+ALL_CANONICAL_TARGETS = ("oracle", "oracle_utility", "oracle_production", "oracledev", "oracledev_utility", "oracledev_production", "j5", "j5_taglist", "j5dev", "j5dev_taglist")
 
 
 def get_requested_targets_from_attr(attr: Optional[Dict[str, Any]]) -> List[str]:
@@ -1185,7 +1410,9 @@ def ensure_j5_mapping_for_attribute(
     default_dev_prod_data_url = sanitize_endpoint_url(str(attr.get("target_endpoint_url_dev_production") or (build_oracle_endpoint_url(dev_base_url, dev_prod_data_res_ep) if dev_base_url else "")))
 
     default_j5_url = sanitize_endpoint_url(str(attr.get("target_endpoint_url_j5") or j5_cfg.get("url") or DEFAULT_J5_URL).strip())
+    default_j5_taglist_url = sanitize_endpoint_url(str(attr.get("target_endpoint_url_j5_taglist") or j5_cfg.get("taglist_url") or j5_cfg.get("url") or DEFAULT_J5_URL).strip())
     default_j5dev_url = sanitize_endpoint_url(str(attr.get("target_endpoint_url_j5dev") or j5dev_cfg.get("url") or DEFAULT_J5_URL).strip())
+    default_j5dev_taglist_url = sanitize_endpoint_url(str(attr.get("target_endpoint_url_j5dev_taglist") or j5dev_cfg.get("taglist_url") or j5dev_cfg.get("url") or DEFAULT_J5_URL).strip())
 
     custom_eps = get_oracle_custom_endpoints(settings)
     custom_prod_urls: Dict[str, str] = {}
@@ -1199,8 +1426,12 @@ def ensure_j5_mapping_for_attribute(
         tgt_l = tgt.lower()
         if tgt_l == "j5":
             return default_j5_url
+        elif tgt_l in ("j5_taglist", "j5taglist", "octave_taglist", "octave_pitaglist", "pitaglist"):
+            return default_j5_taglist_url
         elif tgt_l == "j5dev":
             return default_j5dev_url
+        elif tgt_l in ("j5dev_taglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"):
+            return default_j5dev_taglist_url
         elif tgt_l in ("oracle_production", "oracleproduction", "oracle_daily_production", "daily_production", "production_daily_output"):
             return default_oracle_prod_data_url
         elif tgt_l in ("oracledev_production", "oracle_dev_production", "dev_production", "dev_daily_production"):
@@ -1265,7 +1496,7 @@ def ensure_j5_mapping_for_attribute(
                 updated = True
 
             # Always sanitize any existing stored URLs to eliminate duplicate path segments
-            for url_prop in ("target_endpoint_url", "target_endpoint_url_oracle", "target_endpoint_url_oracle_utility", "target_endpoint_url_dev", "target_endpoint_url_dev_utility", "target_endpoint_url_j5", "target_endpoint_url_j5dev"):
+            for url_prop in ("target_endpoint_url", "target_endpoint_url_oracle", "target_endpoint_url_oracle_utility", "target_endpoint_url_dev", "target_endpoint_url_dev_utility", "target_endpoint_url_j5", "target_endpoint_url_j5_taglist", "target_endpoint_url_j5dev", "target_endpoint_url_j5dev_taglist"):
                 if m.get(url_prop):
                     sanitized_prop = sanitize_endpoint_url(m[url_prop])
                     if sanitized_prop != m[url_prop]:
@@ -1293,8 +1524,14 @@ def ensure_j5_mapping_for_attribute(
             if default_j5_url and m.get("target_endpoint_url_j5") != default_j5_url:
                 m["target_endpoint_url_j5"] = default_j5_url
                 updated = True
+            if default_j5_taglist_url and m.get("target_endpoint_url_j5_taglist") != default_j5_taglist_url:
+                m["target_endpoint_url_j5_taglist"] = default_j5_taglist_url
+                updated = True
             if default_j5dev_url and m.get("target_endpoint_url_j5dev") != default_j5dev_url:
                 m["target_endpoint_url_j5dev"] = default_j5dev_url
+                updated = True
+            if default_j5dev_taglist_url and m.get("target_endpoint_url_j5dev_taglist") != default_j5dev_taglist_url:
+                m["target_endpoint_url_j5dev_taglist"] = default_j5dev_taglist_url
                 updated = True
             expected_primary_url = resolve_target_url(m.get("target_type") or (m.get("target_types") or ["oracle"])[0])
             if expected_primary_url and m.get("target_endpoint_url") != expected_primary_url:
@@ -1334,7 +1571,9 @@ def ensure_j5_mapping_for_attribute(
         "target_endpoint_url_dev_utility": default_dev_util_url,
         "target_endpoint_url_dev_production": default_dev_prod_data_url,
         "target_endpoint_url_j5": default_j5_url,
+        "target_endpoint_url_j5_taglist": default_j5_taglist_url,
         "target_endpoint_url_j5dev": default_j5dev_url,
+        "target_endpoint_url_j5dev_taglist": default_j5dev_taglist_url,
         "tag": attr_tag,
         "meter_tag": attr_tag,
         "description": str(attr.get("description") or "").strip(),
@@ -1386,6 +1625,7 @@ def process_incoming_delivery(
         for attr in attributes:
             ensure_j5_mapping_for_attribute(attr, target_path=target_path, settings=settings)
 
+    octave_meta = extract_octave_taglist_headers(headers=headers, raw_data=raw_payload)
     delivery_record = {
         "delivery_id": delivery_id,
         "received_at": now_iso,
@@ -1399,6 +1639,14 @@ def process_incoming_delivery(
         "oracle_status": "PENDING_ORACLE",
         "oracle_dispatch": None
     }
+    if octave_meta.get("has_header_params") or octave_meta.get("role") or octave_meta.get("area") or octave_meta.get("eventtime"):
+        delivery_record["octave_headers"] = {
+            "Role": octave_meta.get("role") or "",
+            "Unit": octave_meta.get("unit") or "",
+            "Area": octave_meta.get("area") or "",
+            "EventTime": octave_meta.get("eventtime") or "",
+            "Category": octave_meta.get("category") or "PITagList",
+        }
 
     record_received_delivery(delivery_record)
     add_log(
@@ -1528,6 +1776,14 @@ def dispatch_delivery_to_oracle(delivery_id: str, is_retry: bool = False, retry_
     any_succeeded = False
     is_pending_setup = False
 
+    # Collect grouped batches for Octave PITagList endpoints (j5_taglist / j5dev_taglist)
+    # so all tags in a delivery are dispatched in a single structured POST
+    taglist_batches: Dict[str, Dict[str, Any]] = {
+        "j5_taglist": {"tags": [], "seen": set(), "target_url": None, "explicit_flag": False, "meta": {}},
+        "j5dev_taglist": {"tags": [], "seen": set(), "target_url": None, "explicit_flag": False, "meta": {}},
+    }
+    stored_octave_headers = delivery.get("octave_headers") if isinstance(delivery.get("octave_headers"), dict) else {}
+
     for attr in raw_attrs:
         attr_name = attr.get("name", "")
         attr_tag = str(attr.get("tag", "")).strip().lower()
@@ -1599,7 +1855,9 @@ def dispatch_delivery_to_oracle(delivery_id: str, is_retry: bool = False, retry_
                 "target_endpoint_url_dev": attr.get("target_endpoint_url_dev") or None,
                 "target_endpoint_url_dev_utility": attr.get("target_endpoint_url_dev_utility") or None,
                 "target_endpoint_url_j5": attr.get("target_endpoint_url_j5") or None,
-                "target_endpoint_url_j5dev": attr.get("target_endpoint_url_j5dev") or None
+                "target_endpoint_url_j5_taglist": attr.get("target_endpoint_url_j5_taglist") or None,
+                "target_endpoint_url_j5dev": attr.get("target_endpoint_url_j5dev") or None,
+                "target_endpoint_url_j5dev_taglist": attr.get("target_endpoint_url_j5dev_taglist") or None
             }]
 
         for m in matching_mappings:
@@ -1693,7 +1951,75 @@ def dispatch_delivery_to_oracle(delivery_id: str, is_retry: bool = False, retry_
             for t_type in target_types:
                 t_lower = str(t_type).strip().lower()
 
-                if t_lower in ("j5", "octave"):
+                if t_lower in ("j5_taglist", "j5taglist", "octave_taglist", "octavetaglist", "octave_pitaglist", "pitaglist"):
+                    if not is_retry and (t_lower in disabled_targets or attr.get("j5_taglist") is False):
+                        continue
+                    resolved_tl_url = sanitize_endpoint_url(
+                        attr.get("target_endpoint_url_j5_taglist")
+                        or j5_cfg.get("taglist_url")
+                        or m.get("target_endpoint_url_j5_taglist")
+                        or j5_cfg.get("url")
+                        or DEFAULT_J5_URL
+                    )
+                    batch = taglist_batches["j5_taglist"]
+                    if not batch["target_url"]:
+                        batch["target_url"] = resolved_tl_url
+                    if attr.get("j5_taglist"):
+                        batch["explicit_flag"] = True
+                    t_name = str(tag_val or attr_name or "").strip()
+                    if t_name and t_name not in batch["seen"]:
+                        batch["seen"].add(t_name)
+                        batch["tags"].append({
+                            "TagName": t_name,
+                            "Value": scaled_val,
+                            "UOM": str(uom_val or "").strip()
+                        })
+                    ex_f = attr.get("extra_fields") if isinstance(attr.get("extra_fields"), dict) else {}
+                    if not batch["meta"].get("role"):
+                        batch["meta"]["role"] = stored_octave_headers.get("Role") or ex_f.get("Role") or ex_f.get("role") or ""
+                    if not batch["meta"].get("area"):
+                        batch["meta"]["area"] = stored_octave_headers.get("Area") or stored_octave_headers.get("Unit") or ex_f.get("Area") or ex_f.get("Unit") or ex_f.get("area") or ex_f.get("unit") or ""
+                    if not batch["meta"].get("eventtime"):
+                        batch["meta"]["eventtime"] = stored_octave_headers.get("EventTime") or ex_f.get("EventTime") or ex_f.get("eventtime") or attr.get("timestamp") or received_time
+                    if not batch["meta"].get("category"):
+                        batch["meta"]["category"] = stored_octave_headers.get("Category") or ex_f.get("Category") or "PITagList"
+                    continue
+
+                elif t_lower in ("j5dev_taglist", "j5devtaglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"):
+                    if not is_retry and (t_lower in disabled_targets or attr.get("j5dev_taglist") is False):
+                        continue
+                    resolved_tl_dev_url = sanitize_endpoint_url(
+                        attr.get("target_endpoint_url_j5dev_taglist")
+                        or j5dev_cfg.get("taglist_url")
+                        or m.get("target_endpoint_url_j5dev_taglist")
+                        or j5dev_cfg.get("url")
+                        or DEFAULT_J5_URL
+                    )
+                    batch = taglist_batches["j5dev_taglist"]
+                    if not batch["target_url"]:
+                        batch["target_url"] = resolved_tl_dev_url
+                    if attr.get("j5dev_taglist"):
+                        batch["explicit_flag"] = True
+                    t_name = str(tag_val or attr_name or "").strip()
+                    if t_name and t_name not in batch["seen"]:
+                        batch["seen"].add(t_name)
+                        batch["tags"].append({
+                            "TagName": t_name,
+                            "Value": scaled_val,
+                            "UOM": str(uom_val or "").strip()
+                        })
+                    ex_f = attr.get("extra_fields") if isinstance(attr.get("extra_fields"), dict) else {}
+                    if not batch["meta"].get("role"):
+                        batch["meta"]["role"] = stored_octave_headers.get("Role") or ex_f.get("Role") or ex_f.get("role") or ""
+                    if not batch["meta"].get("area"):
+                        batch["meta"]["area"] = stored_octave_headers.get("Area") or stored_octave_headers.get("Unit") or ex_f.get("Area") or ex_f.get("Unit") or ex_f.get("area") or ex_f.get("unit") or ""
+                    if not batch["meta"].get("eventtime"):
+                        batch["meta"]["eventtime"] = stored_octave_headers.get("EventTime") or ex_f.get("EventTime") or ex_f.get("eventtime") or attr.get("timestamp") or received_time
+                    if not batch["meta"].get("category"):
+                        batch["meta"]["category"] = stored_octave_headers.get("Category") or ex_f.get("Category") or "PITagList"
+                    continue
+
+                elif t_lower in ("j5", "octave"):
                     if not is_retry and (t_lower in disabled_targets or attr.get("j5") is False):
                         continue
                     resolved_j5_url = sanitize_endpoint_url(attr.get("target_endpoint_url_j5") or j5_cfg.get("url") or m.get("target_endpoint_url_j5") or (raw_target if "hxgnsmartcloud" in raw_target.lower() else None) or DEFAULT_J5_URL)
@@ -2138,6 +2464,58 @@ def dispatch_delivery_to_oracle(delivery_id: str, is_retry: bool = False, retry_
                     else:
                         all_succeeded = False
 
+    # Dispatch grouped Octave PITagList batches (1 single POST per target)
+    for tl_target, tl_cfg, tl_client, tl_label in (
+        ("j5_taglist", j5_cfg, j5_client, "Octave Prod (APTL)"),
+        ("j5dev_taglist", j5dev_cfg, j5dev_client, "Octave Dev (APTL)"),
+    ):
+        batch = taglist_batches[tl_target]
+        if not batch["tags"]:
+            continue
+        resolved_url = batch["target_url"] or sanitize_endpoint_url(tl_cfg.get("taglist_url") or tl_cfg.get("url") or DEFAULT_J5_URL)
+        batch_attr_label = f"APTL ({len(batch['tags'])} tags)"
+        if not tl_cfg.get("enabled", True) and not batch["explicit_flag"]:
+            item_results.append({
+                "target_type": tl_target,
+                "attribute_name": batch_attr_label,
+                "target_endpoint": resolved_url,
+                "status": "PENDING_SETUP",
+                "http_code": None,
+                "payload": {},
+                "response": None,
+                "error": f"{tl_label} endpoint integration is disabled in settings.",
+                "message": f"{tl_label} integration is disabled in settings."
+            })
+            is_pending_setup = True
+            all_succeeded = False
+            continue
+
+        tl_payload = J5Client.build_taglist_payload(
+            tags=batch["tags"],
+            event_time=batch["meta"].get("eventtime") or delivery.get("received_at") or now_iso,
+            area=batch["meta"].get("area") or "",
+            role=batch["meta"].get("role") or "",
+            category=batch["meta"].get("category") or "PITagList"
+        )
+        pub_res = tl_client.publish_data(tl_payload, target_endpoint=resolved_url, target_type=tl_target)
+
+        item_results.append({
+            "target_type": tl_target,
+            "attribute_name": batch_attr_label,
+            "target_endpoint": pub_res.get("target_endpoint"),
+            "status": pub_res.get("status"),
+            "http_code": pub_res.get("http_code"),
+            "payload": tl_payload,
+            "response": pub_res.get("response_body"),
+            "error": pub_res.get("error_detail"),
+            "message": pub_res.get("message")
+        })
+
+        if pub_res.get("status") == "SUCCESS":
+            any_succeeded = True
+        else:
+            all_succeeded = False
+
     if all_succeeded and item_results:
         status = "SUCCESS"
         oracle_status = "DISPATCHED"
@@ -2166,7 +2544,9 @@ def dispatch_delivery_to_oracle(delivery_id: str, is_retry: bool = False, retry_
         "ORACLEDEV_UTILITY": "ORACLE DEV (UTILITY)",
         "ORACLEDEV_PRODUCTION": "ORACLE DEV (DAILY PRODUCTION)",
         "J5": "OCTAVE",
-        "J5DEV": "OCTAVE DEV"
+        "J5_TAGLIST": "OCTAVE PROD (APTL)",
+        "J5DEV": "OCTAVE DEV",
+        "J5DEV_TAGLIST": "OCTAVE DEV (APTL)"
     }
     for ce in get_oracle_custom_endpoints(settings):
         ck_upper = ce["key"].upper()

@@ -12,7 +12,7 @@ import base64
 import json
 import time
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, Optional, Tuple, Union
+from typing import Dict, Any, List, Optional, Tuple, Union
 import requests
 from requests.auth import HTTPBasicAuth
 
@@ -114,6 +114,76 @@ def format_j5_timestamp(ts: Any, allow_empty: bool = False, already_utc8: bool =
     return str(ts)
 
 
+def format_octave_event_time(ts: Any) -> str:
+    """
+    Format timestamp to ISO 8601 format with explicit +08:00 timezone offset
+    (YYYY-MM-DDTHH:MM:SS+08:00) as expected by Octave PITagList EventTime.
+    """
+    if ts is None or (isinstance(ts, str) and not ts.strip()):
+        return datetime.now(TZ_UTC8).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    if isinstance(ts, datetime):
+        if ts.tzinfo is not None:
+            ts = ts.astimezone(TZ_UTC8)
+        return ts.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    if isinstance(ts, (int, float)):
+        val = float(ts)
+        if 20000 <= val <= 100000:
+            excel_epoch = datetime(1899, 12, 30, tzinfo=TZ_UTC8)
+            sec = round(val * 86400)
+            return (excel_epoch + timedelta(seconds=sec)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+        if val > 1e11:
+            val = val / 1000.0
+        return datetime.fromtimestamp(val, tz=TZ_UTC8).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    if isinstance(ts, str):
+        s = ts.strip().strip('"').strip("'")
+        if not s or s.lower() in ("null", "none"):
+            return datetime.now(TZ_UTC8).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+        try:
+            clean_s = s.replace("Z", "+00:00")
+            if "." in clean_s:
+                parts = clean_s.split(".", 1)
+                date_time_part = parts[0]
+                rest = parts[1]
+                tz_idx = -1
+                for idx, ch in enumerate(rest):
+                    if ch in ("+", "-"):
+                        tz_idx = idx
+                        break
+                if tz_idx != -1:
+                    frac = rest[:tz_idx][:6]
+                    tz = rest[tz_idx:]
+                    clean_s = f"{date_time_part}.{frac}{tz}"
+                else:
+                    clean_s = f"{date_time_part}.{rest[:6]}"
+            dt = datetime.fromisoformat(clean_s)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(TZ_UTC8)
+            return dt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+        except Exception:
+            for fmt in (
+                "%Y-%m-%d %H:%M:%S",
+                "%Y/%m/%d %H:%M:%S",
+                "%d/%m/%Y %H:%M:%S",
+                "%m/%d/%Y %H:%M:%S",
+                "%m/%d/%Y %I:%M:%S %p",
+                "%d/%m/%Y %I:%M:%S %p",
+                "%d-%b-%Y %H:%M:%S",
+                "%d-%B-%Y %H:%M:%S",
+                "%Y-%m-%dT%H:%M:%S",
+                "%Y-%m-%d",
+            ):
+                try:
+                    dt = datetime.strptime(s.split(".")[0].strip(), fmt)
+                    return dt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+                except Exception:
+                    continue
+    # Fallback via format_j5_timestamp (replacing trailing Z with +08:00)
+    z_str = format_j5_timestamp(ts)
+    if z_str and z_str.endswith("Z"):
+        return z_str[:-1] + "+08:00"
+    return z_str or datetime.now(TZ_UTC8).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+
+
 class J5Client:
     """
     REST client for communicating with Hexagon Smart Cloud / J5 Dataflow Inbound Message API.
@@ -124,6 +194,7 @@ class J5Client:
         self.enabled = bool(cfg.get("enabled", True))
         self.auth_type = cfg.get("auth_type", "basic").lower()
         self.url = (cfg.get("url") or DEFAULT_J5_URL).strip()
+        self.taglist_url = (cfg.get("taglist_url") or self.url or DEFAULT_J5_URL).strip()
         self.username = (cfg.get("username") or DEFAULT_J5_USERNAME).strip()
         self.password = cfg.get("password") or DEFAULT_J5_PASSWORD
         self.tenant_id = (cfg.get("tenant_id") or DEFAULT_J5_TENANT_ID).strip()
@@ -245,7 +316,7 @@ class J5Client:
                 "error": str(e)
             }
 
-    def publish_data(self, payload: Any, target_endpoint: Optional[str] = None) -> Dict[str, Any]:
+    def publish_data(self, payload: Any, target_endpoint: Optional[str] = None, target_type: str = "j5") -> Dict[str, Any]:
         """
         Dispatches payload to J5 Inbound Message REST API using HTTP Basic Authentication.
         """
@@ -276,11 +347,13 @@ class J5Client:
             else:
                 resp_data = {"status": "HTTP " + str(resp.status_code), "body": "Empty response"}
 
+            rec_count = len(payload.get("TagList", [])) if isinstance(payload, dict) and isinstance(payload.get("TagList"), list) else (len(payload) if isinstance(payload, list) else 1)
+
             return {
-                "target_type": "j5",
+                "target_type": target_type,
                 "status": "SUCCESS" if is_success else "FAILED",
                 "message": f"J5 responded with HTTP {resp.status_code}" if is_success else f"J5 rejection HTTP {resp.status_code}",
-                "record_count": 1 if not isinstance(payload, list) else len(payload),
+                "record_count": rec_count,
                 "target_endpoint": full_url,
                 "http_code": resp.status_code,
                 "latency_ms": latency,
@@ -291,7 +364,7 @@ class J5Client:
             }
         except Exception as e:
             return {
-                "target_type": "j5",
+                "target_type": target_type,
                 "status": "FAILED",
                 "message": f"Exception connecting to J5 endpoint: {str(e)}",
                 "record_count": 1,
@@ -302,6 +375,59 @@ class J5Client:
                 "error_detail": str(e),
                 "timestamp": datetime.now(timezone.utc).isoformat()
             }
+
+    @staticmethod
+    def build_taglist_payload(
+        tags: List[Dict[str, Any]],
+        event_time: Any = None,
+        area: str = "",
+        role: str = "",
+        category: str = "PITagList"
+    ) -> Dict[str, Any]:
+        """
+        Builds the structured Octave PITagList payload:
+        {
+          "EventTime": "2026-12-07T07:00:00+08:00",
+          "Category": "PITagList",
+          "Area": "800 - Renewable Fuel Production (RFP)",
+          "Role": "APTL",
+          "TagList": [
+            {"TagName": "FBP", "Value": 85.6, "UOM": "degC"},
+            ...
+          ]
+        }
+        """
+        tag_list: List[Dict[str, Any]] = []
+        for item in (tags or []):
+            if not isinstance(item, dict):
+                continue
+            tag_name = str(item.get("TagName") or item.get("tag") or item.get("name") or "").strip()
+            if not tag_name:
+                continue
+            raw_val = item.get("Value") if "Value" in item else item.get("value")
+            val: Any = raw_val
+            if isinstance(raw_val, str):
+                s_val = raw_val.strip()
+                if s_val != "":
+                    try:
+                        f_val = float(s_val)
+                        val = int(f_val) if f_val.is_integer() and "." not in s_val else f_val
+                    except Exception:
+                        val = raw_val
+            uom_val = item.get("UOM") if "UOM" in item else (item.get("uom") or "")
+            tag_list.append({
+                "TagName": tag_name,
+                "Value": val,
+                "UOM": str(uom_val).strip() if uom_val is not None else ""
+            })
+
+        return {
+            "EventTime": format_octave_event_time(event_time),
+            "Category": str(category or "PITagList").strip() or "PITagList",
+            "Area": str(area or "").strip(),
+            "Role": str(role or "").strip(),
+            "TagList": tag_list
+        }
 
     @staticmethod
     def build_j5_payload(

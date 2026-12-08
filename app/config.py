@@ -109,6 +109,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "enabled": True,
         "auth_type": "basic",
         "url": "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
+        "taglist_url": "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
         "username": "HIRUJR_JZNOT1742577235_TST",
         "password": "kah4YAH!bvm-vkt_jzd",
         "tenant_id": "JZNOT1742577235_TST",
@@ -118,6 +119,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "enabled": True,
         "auth_type": "basic",
         "url": "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
+        "taglist_url": "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook",
         "username": "HIRUJR_JZNOT1742577235_TST",
         "password": "kah4YAH!bvm-vkt_jzd",
         "tenant_id": "JZNOT1742577235_TST",
@@ -331,6 +333,12 @@ def load_settings() -> Dict[str, Any]:
                         if not isinstance(sec.get("custom_endpoints"), list):
                             sec["custom_endpoints"] = []
 
+                for j5_sec_name in ("j5_endpoint", "j5dev_endpoint"):
+                    j5_sec = data.get(j5_sec_name)
+                    if isinstance(j5_sec, dict):
+                        if not j5_sec.get("taglist_url"):
+                            j5_sec["taglist_url"] = j5_sec.get("url") or DEFAULT_SETTINGS[j5_sec_name]["taglist_url"]
+
                 sync_oracle_custom_endpoints(data)
 
                 return data
@@ -504,8 +512,11 @@ def save_settings(settings: Dict[str, Any]) -> None:
             sec["base_url"] = sanitize_endpoint_url(sec["base_url"])
     for j5_key in ("j5_endpoint", "j5dev_endpoint"):
         j5_sec = settings.get(j5_key)
-        if isinstance(j5_sec, dict) and j5_sec.get("url"):
-            j5_sec["url"] = sanitize_endpoint_url(j5_sec["url"])
+        if isinstance(j5_sec, dict):
+            if j5_sec.get("url"):
+                j5_sec["url"] = sanitize_endpoint_url(j5_sec["url"])
+            if j5_sec.get("taglist_url"):
+                j5_sec["taglist_url"] = sanitize_endpoint_url(j5_sec["taglist_url"])
     with _lock:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(settings, f, indent=2)
@@ -529,7 +540,9 @@ MAPPING_URL_PROPERTIES = (
     "target_endpoint_url_dev_utility",
     "target_endpoint_url_dev_production",
     "target_endpoint_url_j5",
+    "target_endpoint_url_j5_taglist",
     "target_endpoint_url_j5dev",
+    "target_endpoint_url_j5dev_taglist",
 )
 
 
@@ -622,12 +635,22 @@ def sync_mappings_urls_with_settings(
     j5_url = sanitize_endpoint_url(
         j5_cfg.get("url") or "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=purchaseorder"
     )
+    j5_taglist_url = sanitize_endpoint_url(
+        j5_cfg.get("taglist_url") or j5_cfg.get("url") or "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook"
+    )
     j5dev_url = sanitize_endpoint_url(
         j5dev_cfg.get("url") or "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook"
+    )
+    j5dev_taglist_url = sanitize_endpoint_url(
+        j5dev_cfg.get("taglist_url") or j5dev_cfg.get("url") or "https://dataflow-inbound-message-prd-ase1.eam.hxgnsmartcloud.com/api/message?tag=j5_pi_opslogbook"
     )
 
     def _resolve_primary(t_type: str) -> str:
         tl = str(t_type or "oracle").strip().lower()
+        if tl in ("j5dev_taglist", "j5_dev_taglist", "octavedev_taglist", "octave_dev_taglist", "octavedev_pitaglist", "dev_pitaglist"):
+            return j5dev_taglist_url
+        if tl in ("j5_taglist", "j5taglist", "octave_taglist", "octavetaglist", "octave_pitaglist", "pitaglist"):
+            return j5_taglist_url
         if tl in ("j5dev", "j5_dev", "jfdev", "octavedev", "octave_dev"):
             return j5dev_url
         if tl in ("j5", "octave"):
@@ -687,8 +710,14 @@ def sync_mappings_urls_with_settings(
         if j5_url and m.get("target_endpoint_url_j5") != j5_url:
             m["target_endpoint_url_j5"] = j5_url
             changed = True
+        if j5_taglist_url and m.get("target_endpoint_url_j5_taglist") != j5_taglist_url:
+            m["target_endpoint_url_j5_taglist"] = j5_taglist_url
+            changed = True
         if j5dev_url and m.get("target_endpoint_url_j5dev") != j5dev_url:
             m["target_endpoint_url_j5dev"] = j5dev_url
+            changed = True
+        if j5dev_taglist_url and m.get("target_endpoint_url_j5dev_taglist") != j5dev_taglist_url:
+            m["target_endpoint_url_j5dev_taglist"] = j5dev_taglist_url
             changed = True
 
         t_types = m.get("target_types") or ([m.get("target_type")] if m.get("target_type") else ["oracle"])
