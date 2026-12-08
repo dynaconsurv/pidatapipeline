@@ -880,7 +880,7 @@ function getDeliveryEndpoints(deliv) {
     if (rawEp.includes("taglist") || rawEp.includes("pitaglist")) {
       eps.add(isTest ? "J5DEV_TAGLIST" : "J5_TAGLIST");
     } else if (rawEp.includes("octave") || rawEp.includes("j5") || rawEp.includes("jf")) {
-      const hasTagDict = !!(deliv.raw_payload.Tag && typeof deliv.raw_payload.Tag === 'object') || !!deliv.octave_headers;
+      const hasTagDict = !!(deliv.raw_payload.Tag && typeof deliv.raw_payload.Tag === 'object') || !!(deliv.raw_payload.TagList && typeof deliv.raw_payload.TagList === 'object') || !!deliv.octave_headers;
       if (hasTagDict) eps.add(isTest ? "J5DEV_TAGLIST" : "J5_TAGLIST");
       else eps.add(isTest ? "J5DEV" : "J5");
     }

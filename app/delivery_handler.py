@@ -84,7 +84,7 @@ ENDPOINT_PARAM_KEYS = {
 }
 
 ENVIRONMENT_PARAM_KEYS = {
-    "environment", "env", "stage"
+    "environment", "enviroment", "env", "stage"
 }
 
 ALL_ROUTING_PARAM_KEYS = (
@@ -490,8 +490,8 @@ def extract_direct_telemetry_record(
 
     lower_map = {str(k).strip().lower(): v for k, v in item_dict.items() if k is not None}
 
-    # Identify if direct variables exist (note: a nested dict under 'tag' is an Octave TagList object, not a direct record)
-    if isinstance(lower_map.get("tag"), dict) or isinstance(lower_map.get("tags"), dict) or isinstance(lower_map.get("taglist"), list):
+    # Identify if direct variables exist (note: a nested dict under 'tag'/'taglist' is an Octave TagList object, not a direct record)
+    if isinstance(lower_map.get("tag"), dict) or isinstance(lower_map.get("tags"), dict) or isinstance(lower_map.get("taglist"), (dict, list)) or isinstance(lower_map.get("tag_list"), (dict, list)):
         return None
     has_tagname = any(k in lower_map for k in ("tagname", "tag_name", "meter_tag"))
     has_tag = has_tagname or ("tag" in lower_map and "notification" not in str(lower_map.get("tag", "")).lower())
@@ -747,9 +747,9 @@ def parse_octave_taglist_entries(
             })
         return parsed_attrs
 
-    # Case 2: Nested Tag / Tags dict from PI Notification dot-path construction (Tag.<Name>_Value / Tag.<Name>_UOM)
+    # Case 2: Nested Tag / Tags / TagList dict from PI Notification dot-path construction (Tag.<Name>_Value / TagList.<Name>_Value)
     tag_dict_key = None
-    for cand in ("tag", "tags"):
+    for cand in ("tag", "tags", "taglist", "tag_list"):
         orig_k = lower_keys.get(cand)
         if orig_k and isinstance(raw_data.get(orig_k), dict):
             tag_dict_key = orig_k
@@ -920,7 +920,12 @@ def parse_pi_notification_payload(
 
         lower_raw = {str(k).strip().lower(): v for k, v in raw_data.items() if k is not None}
 
-        has_tag_dict = isinstance(lower_raw.get("tag"), dict) or isinstance(lower_raw.get("tags"), dict) or isinstance(lower_raw.get("taglist"), list)
+        has_tag_dict = (
+            isinstance(lower_raw.get("tag"), dict)
+            or isinstance(lower_raw.get("tags"), dict)
+            or isinstance(lower_raw.get("taglist"), (dict, list))
+            or isinstance(lower_raw.get("tag_list"), (dict, list))
+        )
         is_octave_taglist_payload = bool(
             has_tag_dict
             or octave_meta.get("has_header_params")

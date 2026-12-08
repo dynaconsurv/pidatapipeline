@@ -176,3 +176,71 @@ def test_existing_octave_single_record_unchanged():
     assert attrs[0]["target_flags"] == ["j5dev"]
     assert attrs[0]["j5dev"] is True
     assert "j5dev_taglist" not in attrs[0]["target_flags"]
+
+
+def test_real_pi_taglist_dict_and_enviroment_typo():
+    """Verify exact payload from client PI AF run: nested dict under 'TagList' + 'Enviroment' typo."""
+    orig_mappings = load_mappings()
+    captured_posts = []
+
+    def fake_post(url, data=None, headers=None, auth=None, timeout=None):
+        captured_posts.append(json.loads(data) if isinstance(data, str) else data)
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.headers = {"content-type": "application/json"}
+        resp.text = '{"status":"SUCCESS"}'
+        resp.json.return_value = {"status": "SUCCESS"}
+        return resp
+
+    delivery_id = None
+    try:
+        with patch("app.j5_client.requests.post", side_effect=fake_post):
+            res_json = process_incoming_delivery(
+                raw_payload={
+                    "Enviroment": "Test",
+                    "Endpoint": "Octave",
+                    "TagList": {
+                        "FBP_Value": 0.0,
+                        "FBP_UOM": "°C",
+                        "IBP_Value": 0.0,
+                        "IBP_UOM": "°C",
+                        "SG @ 15DegC_Value": 0.0,
+                        "SG @ 15DegC_UOM": "°C",
+                        "HPU Flaring MV Opening_Value": 0.0,
+                        "HPU Flaring MV Opening_UOM": "%",
+                        "RFP LP Flare_Value": 0.0,
+                        "RFP LP Flare_UOM": "MPa",
+                        "RFP Normal Flare_Value": 0.0,
+                        "RFP Normal Flare_UOM": "MPa",
+                    },
+                },
+                client_ip="10.60.2.20",
+                headers={
+                    "Role": "PTL",
+                    "Unit": "Unit 800",
+                    "Eventtime": "1/1/1970 12:00:00 am",
+                },
+            )
+            delivery_id = res_json["delivery_id"]
+            assert res_json["attribute_count"] == 6
+            assert res_json["oracle_status"] == "DISPATCHED"
+            assert len(captured_posts) == 1
+            sent = captured_posts[0]
+            assert sent == {
+                "EventTime": "1970-01-01T00:00:00+08:00",
+                "Category": "PITagList",
+                "Area": "Unit 800",
+                "Role": "PTL",
+                "TagList": [
+                    {"TagName": "FBP", "Value": 0.0, "UOM": "°C"},
+                    {"TagName": "IBP", "Value": 0.0, "UOM": "°C"},
+                    {"TagName": "SG @ 15DegC", "Value": 0.0, "UOM": "°C"},
+                    {"TagName": "HPU Flaring MV Opening", "Value": 0.0, "UOM": "%"},
+                    {"TagName": "RFP LP Flare", "Value": 0.0, "UOM": "MPa"},
+                    {"TagName": "RFP Normal Flare", "Value": 0.0, "UOM": "MPa"},
+                ],
+            }
+    finally:
+        if delivery_id:
+            delete_received_delivery(delivery_id)
+        save_mappings(orig_mappings)
